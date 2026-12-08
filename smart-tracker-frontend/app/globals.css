@@ -150,3 +150,10 @@
     @apply font-sans;
   }
 }
+/* หน้า loading ตอนเปิดจากปุ่มในการ์ด LINE (ดู lib/liff-opening.ts) */
+.liff-opening {
+  display: none;
+}
+html[data-liff-opening] .liff-opening {
+  display: flex;
+}

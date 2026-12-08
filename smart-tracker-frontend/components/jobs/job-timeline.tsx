@@ -3,6 +3,7 @@
 import { CheckIcon, WrenchIcon } from "lucide-react";
 import type { JobAttatch, JobDetail, JobTimelineEvent } from "@/lib/api";
 import { JobPhotos } from "./job-photos";
+import { formatBaht, formatQty, lineTotal, sumTotal } from "./parts-format";
 
 /**
  * แถบขั้นตอน + ประวัติการดำเนินการโดยละเอียดของงาน
@@ -32,7 +33,7 @@ const stepOf = (statusId: number) => STEPS.findIndex((s) => (s.statuses as reado
 /** ข้อมูลงานที่ไทม์ไลน์ใช้ (JobDetail หรือประวัติงานย่อยก็ได้) */
 export type TimelineJob = Pick<
   JobDetail,
-  "id" | "statusId" | "timeline" | "requestedAt" | "repairedAt" | "repairDetails" | "attachments"
+  "id" | "statusId" | "timeline" | "requestedAt" | "repairedAt" | "repairDetails" | "parts" | "attachments"
 > & {
   /** ชนิดรูปที่ผู้ใช้อัปโหลดเพิ่มได้ตอนนี้ (ไม่ส่ง = ดูอย่างเดียว) */
   uploadableKinds?: JobDetail["uploadableKinds"];
@@ -188,6 +189,7 @@ export function Timeline({
                       {job.repairDetails && <p className="whitespace-pre-line">รายละเอียดการซ่อม: {job.repairDetails}</p>}
                     </div>
                   )}
+                  {s.kind === "completed" && job.parts.length > 0 && <UsedParts parts={job.parts} />}
                   {closeEvent && (
                     <div
                       className={`mt-1.5 space-y-0.5 rounded-lg px-3 py-2 text-xs ${
@@ -224,6 +226,32 @@ export function Timeline({
         );
       })}
     </ol>
+  );
+}
+
+/** รายการอะไหล่ที่ใช้ซ่อม ในขั้นส่งงาน: ชื่อ · จำนวน × ราคาต่อหน่วย · รวม และยอดรวมทั้งหมด */
+function UsedParts({ parts }: { parts: TimelineJob["parts"] }) {
+  return (
+    <div className="mt-1.5 rounded-lg bg-muted px-3 py-2 text-xs">
+      <p className="font-medium">อะไหล่ที่ใช้ {parts.length} รายการ</p>
+      <ul className="divide-y">
+        {parts.map((p) => (
+          <li key={p.id} className="flex items-start justify-between gap-3 py-1.5">
+            <div className="min-w-0">
+              <p className="break-words">{p.name}</p>
+              <p className="text-muted-foreground tabular-nums">
+                {formatQty(p.quantity)} × {formatBaht(p.unitPrice)}
+              </p>
+            </div>
+            <span className="shrink-0 tabular-nums">{formatBaht(lineTotal(p.quantity, p.unitPrice))}</span>
+          </li>
+        ))}
+      </ul>
+      <p className="flex justify-between gap-3 border-t pt-1.5 font-medium">
+        <span>รวมทั้งหมด</span>
+        <span className="tabular-nums">{formatBaht(sumTotal(parts))} บาท</span>
+      </p>
+    </div>
   );
 }
 

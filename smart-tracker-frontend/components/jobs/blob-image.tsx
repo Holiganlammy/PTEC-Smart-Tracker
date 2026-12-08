@@ -1,13 +1,18 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState } from "react";
+import { type Context, createContext, useContext, useEffect, useState } from "react";
 import { api, type JobAttatch } from "@/lib/api";
+
+type LoadJobFile = (jobId: string, attId: string) => Promise<Blob>;
 
 /**
  * วิธีดึงตัวไฟล์ของงาน — ค่าเริ่มต้นดึงจาก /jobs/:id/attachments/:attId/file
  * modal ประวัติงานย่อยครอบด้วย Provider ให้ดึงผ่านงานแม่แทน (ผู้รับเหมาหลักเปิดไฟล์ของงานย่อยตรง ๆ ไม่ได้)
+ * ระบุ type ตรง ๆ กัน TS7022 (ตัว TS ใน IDE อนุมาน type ของ api.getJobFile วนกลับมาที่ตัวแปรนี้)
  */
-export const JobFileLoader = createContext<(jobId: string, attId: string) => Promise<Blob>>(api.getJobFile);
+export const JobFileLoader: Context<LoadJobFile> = createContext<LoadJobFile>((jobId, attId) =>
+  api.getJobFile(jobId, attId),
+);
 
 /** รูปที่ดึงผ่าน API ที่ต้องมี token (img src ธรรมดาแนบ Authorization ไม่ได้) */
 export function BlobImage({ jobId, item, className }: { jobId: string; item: JobAttatch; className?: string }) {

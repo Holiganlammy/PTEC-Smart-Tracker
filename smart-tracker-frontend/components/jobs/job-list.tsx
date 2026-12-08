@@ -36,6 +36,7 @@ const GROUPS: { value: JobGroup; label: string }[] = [
   { value: "all", label: "ทั้งหมด" },
   { value: "open", label: "ดำเนินการ" },
   { value: "closed", label: "ปิดงาน" },
+  { value: "rejected", label: "ปฏิเสธ" }, // งานที่บริษัทปฏิเสธ รอแอดมินจ่ายให้บริษัทอื่น
 ];
 
 /** สีของสถานะ: chip = ป้ายสถานะ, bar = แถบสีด้านซ้ายของการ์ด */
@@ -74,7 +75,6 @@ const timeFormat = new Intl.DateTimeFormat("th-TH", {
   timeZone: "UTC",
 });
 
-/** แอดมินเลือกดูงานของบริษัทไหนก็ได้ (value "" = ยังไม่ได้เลือก) */
 type VenderPicker = {
   /** null = กำลังโหลดรายชื่อบริษัท */
   venders: Vender[] | null;
@@ -84,20 +84,16 @@ type VenderPicker = {
 
 type ViewProps = {
   venderName: string;
-  /** เฉพาะแอดมิน: แทนชื่อบริษัทด้วยตัวเลือกบริษัท */
   venderPicker?: VenderPicker;
-  /** ผู้รับเหมาช่วง: เห็นเฉพาะงานที่ได้รับมอบหมาย */
   isSub?: boolean;
   group: JobGroup;
   onGroupChange: (group: JobGroup) => void;
-  /** จำนวนงานแต่ละกลุ่ม (null = ยังไม่โหลด) */
   counts: JobCounts | null;
   query: string;
   onQueryChange: (query: string) => void;
   filters: JobFilters;
   filterOptions: JobFilterOptions | null;
   onFiltersChange: (filters: JobFilters) => void;
-  /** null = กำลังโหลด */
   jobs: Job[] | null;
   total: number;
   error: string | null;
@@ -107,7 +103,7 @@ type ViewProps = {
 };
 
 /**
- * ปุ่มท้ายการ์ด (ตาม Figma): งานใหม่ = "ดูและรับงาน", กำลังทำ/รออะไหล่ = "ติดตาม" + "ส่งงาน", อื่น ๆ = "ติดตาม"
+ * ปุ่มท้ายการ์ด: งานใหม่ = "ดูและรับงาน", กำลังทำ/รออะไหล่ = "ติดตาม" + "ส่งงาน", อื่น ๆ = "ติดตาม"
  * ปุ่มเหล่านี้แค่พาไปหน้าที่ทำรายการ (สิทธิ์จริงเซิร์ฟเวอร์ตรวจอีกชั้น)
  */
 function JobCardActions({ job }: { job: Job }) {
@@ -140,7 +136,6 @@ function JobCardActions({ job }: { job: Job }) {
   );
 }
 
-/** ส่วนแสดงผลของหน้ารายการงาน (ไม่ยุ่งกับ API) */
 export function JobListView({
   venderName,
   venderPicker,
@@ -237,9 +232,13 @@ export function JobListView({
       />
 
       <Tabs value={group} onValueChange={(v) => onGroupChange(v as JobGroup)}>
-        <TabsList className="grid h-auto group-data-horizontal/tabs:h-auto w-full grid-cols-3 rounded-2xl p-1">
+        <TabsList className="grid h-auto group-data-horizontal/tabs:h-auto w-full grid-cols-4 rounded-2xl p-1">
           {GROUPS.map((g) => (
-            <TabsTrigger key={g.value} value={g.value} className="h-auto gap-1.5 rounded-xl py-2.5 text-sm">
+            <TabsTrigger
+              key={g.value}
+              value={g.value}
+              className="h-auto gap-1 rounded-xl px-1 py-2.5 text-[13px] sm:gap-1.5 sm:text-sm"
+            >
               {g.label}
               {counts && (
                 <span className="rounded-full bg-muted px-1.5 text-xs text-muted-foreground tabular-nums">
@@ -443,7 +442,7 @@ export function JobList() {
   const isAdmin = gate.name === "ready" && gate.me.roleId === RoleId.ADMIN;
   const [picked, setPicked] = useState<string | null>(readPickedVender); // บริษัทที่แอดมินเลือก (null = ยังไม่เคยเลือก)
   const [venders, setVenders] = useState<Vender[] | null>(null);
-  const [group, setGroup] = useState<JobGroup>("all");
+  const [group, setGroup] = useState<JobGroup>("open"); // เปิดมาเห็นงานที่ยังทำอยู่ก่อน
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [filters, setFilters] = useState<JobFilters>(EMPTY_FILTERS);

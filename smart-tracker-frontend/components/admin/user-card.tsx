@@ -26,6 +26,7 @@ export function UserCard({ user, busy, onApprove, onReject }: Props) {
     day: "numeric",
     month: "short",
     year: "2-digit",
+    timeZone: "UTC", // เวลาในฐานข้อมูลเป็นเวลาท้องถิ่น ไม่มี timezone — แสดงตามค่าที่เก็บ
   });
 
   return (

@@ -37,6 +37,9 @@ function mssqlOptions(
     options: {
       encrypt: config.get('DB_ENCRYPT') === 'true',
       trustServerCertificate: config.get('DB_TRUST_CERT') !== 'false',
+      // คอลัมน์เวลาเก็บเป็นเวลาไทยบนนาฬิกา → อ่าน/เขียนตัวเลขตรง ๆ (หน้าเว็บแสดงแบบ timeZone: "UTC")
+      // ถ้าไม่ตั้ง TypeORM จะบังคับ false แล้วเวลาที่แสดงช้าไป 7 ชม. — เขียน Date ลงฐานให้ใช้ wallClock()
+      useUTC: true,
     },
   };
 }

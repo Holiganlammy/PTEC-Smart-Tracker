@@ -6,12 +6,14 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Like, Repository } from 'typeorm';
+import { wallClock } from '../../common/utils/wall-clock';
 import { AddUserDto } from '../dto/add-user.dto';
 import { ListUsersQuery, UpdateUserDto } from '../dto/admin-user.dto';
 import { Role, RoleId } from '../model/role.model';
 import { User } from '../model/user.model';
 import type { SubContractorItem } from '../type/user.type';
 import { LineAuthService } from './line-auth.service';
+import { LineNotifyService } from './line-notify.service';
 import { VenderService } from './vender.service';
 
 /** จัดการผู้ใช้ทั้งหมด (ตาราง users) */
@@ -22,6 +24,7 @@ export class UserService {
     @InjectRepository(Role) private readonly roles: Repository<Role>,
     private readonly lineAuth: LineAuthService,
     private readonly venderService: VenderService,
+    private readonly notify: LineNotifyService,
   ) {}
 
   /** ลงทะเบียนผู้ใช้ใหม่ (สถานะ "รอ OPS ตรวจสอบ") */
@@ -61,6 +64,8 @@ export class UserService {
       }),
     );
 
+    // LINE: ผู้สมัคร "ส่งคำขอแล้ว" + แอดมิน "มีผู้ลงทะเบียนใหม่" (ล้มเหลวไม่ขวางการลงทะเบียน)
+    await this.notify.notifyRegistration('submitted', user.id);
     return { id: user.id, status: user.status };
   }
 
@@ -181,10 +186,11 @@ export class UserService {
     const user = await this.findOrFail(id);
     user.status = 'approved';
     user.approvedBy = adminId;
-    user.approvedAt = new Date();
+    user.approvedAt = wallClock();
     user.rejectReason = null;
-    user.updatedAt = new Date();
+    user.updatedAt = wallClock();
     await this.users.save(user);
+    await this.notify.notifyRegistration('approved', user.id);
     return { id: user.id, status: user.status };
   }
 
@@ -193,10 +199,11 @@ export class UserService {
     const user = await this.findOrFail(id);
     user.status = 'rejected';
     user.approvedBy = adminId;
-    user.approvedAt = new Date();
+    user.approvedAt = wallClock();
     user.rejectReason = reason.trim();
-    user.updatedAt = new Date();
+    user.updatedAt = wallClock();
     await this.users.save(user);
+    await this.notify.notifyRegistration('rejected', user.id);
     return { id: user.id, status: user.status };
   }
 
@@ -243,7 +250,7 @@ export class UserService {
         ...(dto.email !== undefined && { email: dto.email.trim() || null }),
         ...(dto.venderCode !== undefined && { venderCode: dto.venderCode }),
         ...(dto.roleId !== undefined && { roleId: dto.roleId }),
-        updatedAt: new Date(),
+        updatedAt: wallClock(),
       },
     );
     return { id: user.id };
@@ -256,7 +263,7 @@ export class UserService {
     }
     const user = await this.findOrFail(id);
     user.active = active;
-    user.updatedAt = new Date();
+    user.updatedAt = wallClock();
     await this.users.save(user);
     return { id: user.id, active: user.active };
   }

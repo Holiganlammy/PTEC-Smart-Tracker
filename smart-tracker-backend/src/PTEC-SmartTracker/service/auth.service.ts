@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { InjectRepository } from '@nestjs/typeorm';
 import { IsNull, LessThan, Repository } from 'typeorm';
+import { wallClock } from '../../common/utils/wall-clock';
 import { AuthSession } from '../model/auth-session.model';
 import { User } from '../model/user.model';
 import type { AccessPayload, IssuedTokens } from '../type/auth.type';
@@ -66,7 +67,7 @@ export class AuthService {
     const session = await this.sessions.findOne({
       where: { tokenHash: sha256(refreshToken) },
     });
-    if (!session || session.revokedAt || session.expiresAt < new Date()) {
+    if (!session || session.revokedAt || session.expiresAt < wallClock()) {
       throw new UnauthorizedException('session หมดอายุ กรุณาเข้าสู่ระบบใหม่');
     }
 
@@ -81,8 +82,8 @@ export class AuthService {
       { id: session.id, tokenHash: session.tokenHash, revokedAt: IsNull() },
       {
         tokenHash: sha256(next.token),
-        expiresAt: next.expiresAt,
-        lastUsedAt: new Date(),
+        expiresAt: wallClock(next.expiresAt.getTime()),
+        lastUsedAt: wallClock(),
         userAgent: userAgent?.slice(0, 300) ?? session.userAgent,
       },
     );
@@ -103,7 +104,7 @@ export class AuthService {
     if (!refreshToken) return;
     await this.sessions.update(
       { tokenHash: sha256(refreshToken), revokedAt: IsNull() },
-      { revokedAt: new Date() },
+      { revokedAt: wallClock() },
     );
   }
 
@@ -130,14 +131,17 @@ export class AuthService {
     userAgent?: string,
   ): Promise<IssuedTokens> {
     // เก็บกวาด session ที่หมดอายุของคนนี้
-    await this.sessions.delete({ lineUserId, expiresAt: LessThan(new Date()) });
+    await this.sessions.delete({
+      lineUserId,
+      expiresAt: LessThan(wallClock()),
+    });
 
     const refresh = this.newRefreshToken();
     await this.sessions.insert({
       lineUserId,
       tokenHash: sha256(refresh.token),
-      expiresAt: refresh.expiresAt,
-      lastUsedAt: new Date(),
+      expiresAt: wallClock(refresh.expiresAt.getTime()),
+      lastUsedAt: wallClock(),
       userAgent: userAgent?.slice(0, 300) ?? null,
     });
 

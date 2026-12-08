@@ -33,6 +33,14 @@ function getLiff() {
   return initPromise;
 }
 
+/**
+ * init LIFF อย่างเดียว (ไม่ล็อกอิน) — ใช้ตอนเปิดผ่านลิงก์ LIFF ที่มี path ต่อท้าย เช่น ปุ่มในการ์ด
+ * LINE จะพามาที่หน้า endpoint พร้อม ?liff.state=… และ SDK จะพาไปหน้าปลายทางจริงตอน liff.init() เท่านั้น
+ */
+export async function initLiff(): Promise<void> {
+  await getLiff();
+}
+
 const LOGIN_ATTEMPTS_KEY = "liff-login-attempts";
 const LOGIN_WINDOW_MS = 2 * 60_000;
 const LOGIN_MAX_ATTEMPTS = 2;

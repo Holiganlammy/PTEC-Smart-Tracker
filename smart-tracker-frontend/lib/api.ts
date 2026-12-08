@@ -77,7 +77,7 @@ export type RegisterInput = {
   venderCode: string;
 };
 
-export type JobGroup = "all" | "open" | "closed";
+export type JobGroup = "all" | "open" | "closed" | "rejected";
 
 export type Job = {
   id: string;
@@ -109,7 +109,7 @@ export type Job = {
 };
 
 /** จำนวนงานแต่ละกลุ่ม (ตามตัวกรองที่เลือกอยู่) */
-export type JobCounts = { all: number; open: number; closed: number };
+export type JobCounts = { all: number; open: number; closed: number; rejected: number };
 
 export type JobList = {
   items: Job[];
@@ -174,12 +174,20 @@ export type JobAttatch = {
 /** การกระทำที่เปลี่ยนสถานะงาน: รับงาน / เริ่มดำเนินการ / รออะไหล่ / กลับมาทำต่อ / ส่งงาน */
 export type JobAction = "accept" | "start" | "wait_parts" | "resume" | "deliver" | "reject";
 
+/** อะไหล่ 1 รายการที่ใช้ซ่อม unitPrice = บาทต่อ 1 หน่วย */
+export type JobPart = { id: string; name: string; quantity: number; unitPrice: number };
+export type JobPartInput = Omit<JobPart, "id">;
+/** ชื่ออะไหล่ที่บริษัทเคยใช้: ราคาครั้งล่าสุด และเคยใช้ในกี่งาน */
+export type PartSuggestion = { name: string; lastUnitPrice: number; times: number };
+
 /** ข้อมูลที่ส่งตอนเปลี่ยนสถานะ (รูปแนบไปในคำขอเดียวกัน) */
 export type ChangeJobStatusInput = {
   action: JobAction;
   note?: string;
   repairedAt?: string;
   details?: string;
+  /** ตอนส่งงาน: แทนรายการอะไหล่เดิมทั้งชุด ([] = ไม่ใช้อะไหล่) */
+  parts?: JobPartInput[];
   files?: File[];
   beforeFiles?: File[];
 };
@@ -230,6 +238,8 @@ export type SubJob = {
   acceptedByName: string | null;
   acceptedByPhone: string | null;
   canCancel: boolean;
+  /** ผู้ดูเป็นผู้ตรวจงานย่อย และงานย่อยส่งมอบแล้ว → ตรวจรับ/ตีกลับได้ */
+  canInspect: boolean;
   reworkCount: number;
   reworking: boolean;
 };
@@ -248,6 +258,7 @@ export type SubJobHistory = Omit<SubJob, "canCancel"> & {
   requestedAt: string;
   repairedAt: string | null;
   repairDetails: string | null;
+  parts: JobPart[];
   timeline: JobTimelineEvent[];
   attachments: JobAttatch[];
 };
@@ -286,6 +297,7 @@ export type JobDetail = Job & {
   actions: JobAction[];
   repairedAt: string | null;
   repairDetails: string | null;
+  parts: JobPart[];
   subJobs: SubJob[];
   canAddSubJob: boolean;
   subJobOrigin: SubJobOrigin | null;
@@ -347,12 +359,14 @@ export const api = {
   listJobFilters: (venderCode?: string) =>
     http.get<JobFilterOptions>("/jobs/filters", { params: { venderCode: venderCode || undefined } }),
   getJob: (id: string) => http.get<JobDetail>(`/jobs/${id}`),
+  getPartSuggestions: (jobId: string) => http.get<PartSuggestion[]>(`/jobs/${jobId}/part-suggestions`),
   changeJobStatus: (id: string, input: ChangeJobStatusInput) => {
     const form = new FormData();
     form.append("action", input.action);
     if (input.note) form.append("note", input.note);
     if (input.repairedAt) form.append("repairedAt", input.repairedAt);
     if (input.details) form.append("details", input.details);
+    if (input.parts) form.append("parts", JSON.stringify(input.parts));
     for (const f of input.files ?? []) form.append("files", f, f.name);
     for (const f of input.beforeFiles ?? []) form.append("beforeFiles", f, f.name);
     return http.post<JobDetail>(`/jobs/${id}/status`, form, { timeoutMs: 90_000 });

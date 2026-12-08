@@ -270,6 +270,16 @@ export class JobController {
     return this.jobService.returnJob(String(id), req.currentUser!.id, dto.note);
   }
 
+  /** GET /jobs/:id/part-suggestions — ชื่ออะไหล่ที่บริษัทของงานเคยใช้ (Auto Complete หน้าส่งงานซ่อม) */
+  @Roles(RoleId.CONTRACTOR, RoleId.HEAD, RoleId.SUB_CONTRACTOR)
+  @Get(':id/part-suggestions')
+  partSuggestions(
+    @Param('id', ParseIntPipe) id: number,
+    @Req() req: AuthedRequest,
+  ) {
+    return this.jobService.listPartSuggestions(req.currentUser!, String(id));
+  }
+
   /** GET /jobs/:id — รายละเอียดงาน (ต้องประกาศท้ายสุด ไม่ให้ชนกับ /jobs/review, /jobs/types ฯลฯ) */
   @Get(':id')
   detail(@Param('id', ParseIntPipe) id: number, @Req() req: AuthedRequest) {

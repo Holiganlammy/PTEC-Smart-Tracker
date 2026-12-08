@@ -17,7 +17,6 @@ import { api, ApiError, type JobAction, type JobDetail } from "@/lib/api";
 import { PhotoPicker } from "./photo-picker";
 import { pendingSubJobs } from "./sub-job-format";
 
-/** การกระทำที่ทำผ่านไดอะล็อกในหน้านี้ (ส่งงานไปทำที่หน้า "ส่งงานซ่อม") */
 type DialogAction = Exclude<JobAction, "deliver">;
 
 const COPY: Record<
@@ -26,7 +25,6 @@ const COPY: Record<
     label: string;
     title: string;
     description: string;
-    /** null = ขั้นนี้ไม่แนบรูป */
     photoLabel: string | null;
     noteLabel: string;
     noteRequired: boolean;
@@ -87,7 +85,6 @@ const COPY: Record<
   },
 };
 
-/** ปุ่มเปลี่ยนสถานะท้ายหน้ารายละเอียดงาน — แสดงเฉพาะที่เซิร์ฟเวอร์บอกว่าทำได้ (job.actions) */
 export function JobActions({
   job,
   onChanged,

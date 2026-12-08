@@ -22,6 +22,7 @@ import type { ChangeJobStatusDto } from '../dto/job-status.dto';
 import type { ListJobsQuery } from '../dto/job-query.dto';
 import { Job } from '../model/job.model';
 import { JobLog, JobLogAction } from '../model/job-log.model';
+import { JobPart } from '../model/job-part.model';
 import { JobStatus, JobStatusId } from '../model/job-status.model';
 import { RoleId } from '../model/role.model';
 import { User } from '../model/user.model';
@@ -35,9 +36,11 @@ import type {
   JobDetail,
   JobItem,
   JobList,
+  JobPartItem,
   JobRework,
   JobRow,
   JobTeamMember,
+  PartSuggestion,
   RejectedJobItem,
   JobTimelineEvent,
   JobTypeItem,
@@ -421,25 +424,38 @@ export class JobService {
     }
   }
 
-  /** จำนวนงานแต่ละกลุ่ม (ตามตัวกรองที่เลือกอยู่ ยกเว้นกลุ่มเอง) ในคิวรีเดียว */
+  /**
+   * จำนวนงานแต่ละกลุ่ม (ตามตัวกรองที่เลือกอยู่ ยกเว้นกลุ่มเอง) ในคิวรีเดียว
+   * งานที่ปฏิเสธ (is_closed = 0) แยกเป็นกลุ่มของตัวเอง ไม่นับใน "ดำเนินการ"
+   */
   private async countByGroup(qb: SelectQueryBuilder<Job>): Promise<JobCounts> {
     const row = await qb
       .clone()
       .select('COUNT(*)', 'total')
-      .addSelect('SUM(CASE WHEN s.isClosed = 0 THEN 1 ELSE 0 END)', 'openCount')
+      .addSelect(
+        'SUM(CASE WHEN s.isClosed = 0 AND j.statusId <> :rejectedId THEN 1 ELSE 0 END)',
+        'openCount',
+      )
       .addSelect(
         'SUM(CASE WHEN s.isClosed = 1 THEN 1 ELSE 0 END)',
         'closedCount',
       )
+      .addSelect(
+        'SUM(CASE WHEN j.statusId = :rejectedId THEN 1 ELSE 0 END)',
+        'rejectedCount',
+      )
+      .setParameter('rejectedId', JobStatusId.REJECTED)
       .getRawOne<{
         total: number;
         openCount: number | null;
         closedCount: number | null;
+        rejectedCount: number | null;
       }>();
     return {
       all: Number(row?.total ?? 0),
       open: Number(row?.openCount ?? 0),
       closed: Number(row?.closedCount ?? 0),
+      rejected: Number(row?.rejectedCount ?? 0),
     };
   }
 
@@ -452,8 +468,16 @@ export class JobService {
     this.applyFilters(qb, query);
     const counts = await this.countByGroup(qb);
 
-    if (query.group === 'open') qb.andWhere('s.isClosed = 0');
+    const rejectedId = JobStatusId.REJECTED;
+    if (query.group === 'open') {
+      qb.andWhere('s.isClosed = 0 AND j.statusId <> :rejectedId', {
+        rejectedId,
+      });
+    }
     if (query.group === 'closed') qb.andWhere('s.isClosed = 1');
+    if (query.group === 'rejected') {
+      qb.andWhere('j.statusId = :rejectedId', { rejectedId });
+    }
 
     const { items, total } = await this.fetchPage(qb, page, pageSize, 'DESC');
     return { items, total, page, pageSize, counts };
@@ -530,6 +554,7 @@ export class JobService {
       subJobs,
       subJobOrigin,
       rework,
+      parts,
     ] = await Promise.all([
       this.getTimeline(id, Number(user.roleId) === Number(RoleId.ADMIN)),
       this.getHistory(user, venderCode, {
@@ -554,6 +579,7 @@ export class JobService {
       isSubJob
         ? this.activeRework(id, Number(row.statusId))
         : Promise.resolve(null),
+      this.getParts(id),
     ]);
 
     return {
@@ -576,11 +602,58 @@ export class JobService {
         ? new Date(full.repairedAt).toISOString()
         : null,
       repairDetails: full?.repairDetails ?? null,
+      parts,
       subJobs,
       canAddSubJob: canAdd,
       subJobOrigin,
       rework,
     };
+  }
+
+  /** อะไหล่ที่ใช้ซ่อมของงาน เรียงตามที่กรอก */
+  private async getParts(jobId: string): Promise<JobPartItem[]> {
+    const rows = await this.jobs.manager.find(JobPart, {
+      where: { jobId },
+      order: { id: 'ASC' },
+    });
+    return rows.map((p) => ({
+      id: String(p.id),
+      name: p.name,
+      quantity: Number(p.quantity),
+      unitPrice: Number(p.unitPrice),
+    }));
+  }
+
+  /**
+   * ชื่ออะไหล่ที่บริษัทของงานนี้เคยใช้ สำหรับ Auto Complete — ไม่ปนกับบริษัทอื่น (ราคาเป็นข้อมูลของแต่ละบริษัท)
+   * ชื่อเดียวกันรวมเป็นรายการเดียว (collation ของฐานข้อมูลไม่สนตัวพิมพ์เล็ก/ใหญ่) ใช้บ่อยขึ้นก่อน
+   */
+  async listPartSuggestions(user: User, id: string): Promise<PartSuggestion[]> {
+    const { venderCode } = await this.findAccessible(user, id);
+    const rows = await this.jobs.query<
+      { name: string; lastUnitPrice: number; times: number }[]
+    >(
+      `WITH used AS (
+         SELECT p.id, p.job_id, p.part_name, p.unit_price
+           FROM dbo.Jobs_Parts p
+           JOIN dbo.Jobs j ON j.id = p.job_id
+          WHERE j.vender_code = @0
+       ), grouped AS (
+         SELECT MAX(id) AS lastId, COUNT(DISTINCT job_id) AS times
+           FROM used
+          GROUP BY part_name
+       )
+       SELECT TOP (500) u.part_name AS name, u.unit_price AS lastUnitPrice, g.times
+         FROM grouped g
+         JOIN used u ON u.id = g.lastId
+        ORDER BY g.times DESC, g.lastId DESC`,
+      [venderCode],
+    );
+    return rows.map((r) => ({
+      name: r.name,
+      lastUnitPrice: Number(r.lastUnitPrice),
+      times: Number(r.times),
+    }));
   }
 
   /**
@@ -713,21 +786,23 @@ export class JobService {
       subId,
     );
     const canInspect = isSubJobInspector(user, await this.getOwnership(parent));
-    const [items, full, status, timeline, attachments] = await Promise.all([
-      this.getSubJobs(parentId, { canManage: false, canInspect }),
-      this.jobs.findOne({
-        where: { id: sub.id },
-        select: {
-          id: true,
-          requestedAt: true,
-          repairedAt: true,
-          repairDetails: true,
-        },
-      }),
-      this.statuses.findOne({ where: { id: sub.statusId } }),
-      this.getTimeline(sub.id, Number(user.roleId) === Number(RoleId.ADMIN)),
-      this.attatchService.list(user, sub),
-    ]);
+    const [items, full, status, timeline, attachments, parts] =
+      await Promise.all([
+        this.getSubJobs(parentId, { canManage: false, canInspect }),
+        this.jobs.findOne({
+          where: { id: sub.id },
+          select: {
+            id: true,
+            requestedAt: true,
+            repairedAt: true,
+            repairDetails: true,
+          },
+        }),
+        this.statuses.findOne({ where: { id: sub.statusId } }),
+        this.getTimeline(sub.id, Number(user.roleId) === Number(RoleId.ADMIN)),
+        this.attatchService.list(user, sub),
+        this.getParts(sub.id),
+      ]);
     const item = items.find((i) => i.id === sub.id);
     if (!item || !full) throw new NotFoundException('ไม่พบงานย่อย');
 
@@ -753,6 +828,7 @@ export class JobService {
         ? new Date(full.repairedAt).toISOString()
         : null,
       repairDetails: full.repairDetails ?? null,
+      parts,
       timeline,
       // ดูอย่างเดียว: ฝั่งงานแม่ลบรูปของบริษัทรายย่อยไม่ได้
       attachments: attachments.map((a) => ({ ...a, canDelete: false })),
@@ -932,7 +1008,7 @@ export class JobService {
       // เวลาบนนาฬิกาที่ผู้ใช้กรอก "YYYY-MM-DDTHH:mm:ss" (เวลาไทย ไม่มี timezone)
       const wall =
         dto.repairedAt.length === 16 ? `${dto.repairedAt}:00` : dto.repairedAt;
-      // ค่าที่บันทึกลงฐานข้อมูล: คงวิธีเดิม (Date ที่ตัวเลขตรงกับเวลาบนนาฬิกา) ให้การแสดงผลเหมือนงานก่อนหน้า
+      // ค่าที่บันทึกลงฐานข้อมูล: Date ที่ตัวเลข UTC ตรงกับเวลาบนนาฬิกา (driver ตั้ง useUTC: true จึงเก็บตามนั้น)
       repairedAt = new Date(`${wall}Z`);
       const actual = new Date(`${wall}${LOCAL_TZ_OFFSET}`); // เวลาจริงของค่าที่กรอก
       if (
@@ -942,8 +1018,7 @@ export class JobService {
         throw new BadRequestException('วันเวลาที่ซ่อมเสร็จไม่ถูกต้อง');
       }
       // ไม่เกินเวลาปัจจุบัน: เทียบเวลาจริงกับนาฬิกาของ server เอง (เผื่อนาฬิกามือถือคลาด 5 นาที)
-      // ห้ามอ่าน SYSDATETIME() มาเทียบ: driver แปลง datetime2 ตาม timezone ของเครื่อง (useUTC: false)
-      // ทำให้ "เวลาปัจจุบัน" ที่ได้ช้าไป 7 ชม. แล้วฟ้องว่าเกินเวลาปัจจุบันทั้งที่ไม่เกิน
+      // ห้ามอ่าน SYSDATETIME() มาเทียบกับ Date.now(): ค่าที่ driver อ่านได้เป็นเวลาบนนาฬิกา ไม่ใช่เวลาจริง (ต่างกัน 7 ชม.)
       if (actual.getTime() > Date.now() + 5 * 60_000) {
         throw new BadRequestException(
           'วันเวลาที่ซ่อมเสร็จต้องไม่เกินเวลาปัจจุบัน',
@@ -1022,6 +1097,23 @@ export class JobService {
             'สถานะงานเปลี่ยนไปแล้ว กรุณารีเฟรชหน้าแล้วลองใหม่',
           );
         }
+        // อะไหล่ที่ใช้: ชุดที่ส่งมาแทนของเดิมทั้งหมด (ส่งใหม่หลังถูกตีกลับ หน้าเว็บเติมรายการเดิมให้แก้)
+        const parts = dto.action === 'deliver' ? dto.parts : undefined;
+        if (parts) {
+          await em.delete(JobPart, { jobId: id });
+          if (parts.length) {
+            await em.insert(
+              JobPart,
+              parts.map((p) => ({
+                jobId: id,
+                name: p.name,
+                quantity: p.quantity,
+                unitPrice: p.unitPrice,
+                createdBy: user.id,
+              })),
+            );
+          }
+        }
         await this.attatchService.insertStaged(em, user, id, rule.kind, main);
         await this.attatchService.insertStaged(
           em,
@@ -1042,6 +1134,20 @@ export class JobService {
               ? JSON.stringify({
                   repairedAt: { from: null, to: dto.repairedAt ?? null },
                   repairDetails: { from: null, to: dto.details ?? null },
+                  // เก็บชุดอะไหล่ของการส่งงานครั้งนี้ไว้ตรวจย้อนหลัง (Jobs_Parts มีแค่ชุดล่าสุด)
+                  ...(parts?.length
+                    ? {
+                        parts: {
+                          from: null,
+                          to: parts
+                            .map(
+                              (p) =>
+                                `${p.name} × ${p.quantity} @ ${p.unitPrice}`,
+                            )
+                            .join(', '),
+                        },
+                      }
+                    : {}),
                 } satisfies JobLogChanges)
               : null,
         });
@@ -1310,7 +1416,7 @@ export class JobService {
     }
     this.applySearch(qb, query.q);
 
-    const { items, total } = await this.fetchPage(qb, page, pageSize, 'ASC');
+    const { items, total } = await this.fetchPage(qb, page, pageSize, 'DESC');
     const names = await this.venderService.getNames(
       items.map((i) => i.venderCode),
     );
@@ -1348,7 +1454,7 @@ export class JobService {
     }
     this.applySearch(qb, query.q);
 
-    const { items, total } = await this.fetchPage(qb, page, pageSize, 'ASC');
+    const { items, total } = await this.fetchPage(qb, page, pageSize, 'DESC');
     if (items.length === 0) return { items: [], total, page, pageSize };
 
     const logs = await this.jobs.manager.find(JobLog, {

@@ -13,11 +13,13 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { api, ApiError, type JobDetail, type SubJob } from "@/lib/api";
 import { TONES } from "./job-list";
+import { PartsEditor } from "./parts-editor";
+import { isBlankPart, partProblem, toDraft, toPartInputs, type PartDraft } from "./parts-format";
 import { PhotoPicker } from "./photo-picker";
 import { isCutOff, pendingSubJobs, subStatusOf } from "./sub-job-format";
 import { useJob } from "./use-job";
 
-/** หน้า "ส่งงานซ่อม" (Figma Page 5): วันเวลาที่เสร็จ รูปก่อน/หลังซ่อม รายละเอียดการซ่อม แล้วเปลี่ยนสถานะเป็นส่งมอบ */
+/** หน้า "ส่งงานซ่อม" (Figma Page 5): วันเวลาที่เสร็จ รูปก่อน/หลังซ่อม รายละเอียดการซ่อม อะไหล่ที่ใช้ แล้วเปลี่ยนสถานะเป็นส่งมอบ */
 export function JobSubmitView({ id }: { id: string }) {
   const { gate, job, error } = useJob(id);
 
@@ -83,6 +85,8 @@ function SubmitForm({ job }: { job: JobDetail }) {
   const [before, setBefore] = useState<File[]>([]);
   const [after, setAfter] = useState<File[]>([]);
   const [details, setDetails] = useState("");
+  // งานที่ถูกตีกลับ: เติมรายการที่ส่งรอบก่อนให้แก้ (ส่งใหม่ = แทนทั้งชุด)
+  const [parts, setParts] = useState<PartDraft[]>(() => job.parts.map(toDraft));
   const [busy, setBusy] = useState(false);
 
   // งานที่ถูกตีกลับ: รูปหลังซ่อมรอบก่อนไม่นับ ต้องมีรูปหลังแก้ไขที่แนบหลังจากถูกตีกลับ (ตรงกับที่ server ตรวจ)
@@ -113,6 +117,10 @@ function SubmitForm({ job }: { job: JobDetail }) {
     { ok: repairedError === null, label: "ระบุวันที่และเวลาที่ซ่อมเสร็จ" },
     { ok: after.length + existingAfter > 0, label: job.rework ? "แนบรูปหลังแก้ไขแล้ว" : "แนบรูปหลังซ่อมแล้ว" },
     { ok: details.trim().length > 0, label: "กรอกรายละเอียดการซ่อมแล้ว" },
+    // อะไหล่ไม่บังคับ — แต่แถวที่เริ่มกรอกแล้วต้องครบ
+    ...(parts.some((p) => !isBlankPart(p))
+      ? [{ ok: parts.every((p) => isBlankPart(p) || partProblem(p) === null), label: "กรอกรายการอะไหล่ครบแล้ว" }]
+      : []),
     ...(hasActiveSubs
       ? [{ ok: pending.length === 0, label: "งานย่อยตรวจรับครบแล้ว (ไม่นับที่ถูกปฏิเสธ/ยกเลิก)" }]
       : []),
@@ -132,6 +140,7 @@ function SubmitForm({ job }: { job: JobDetail }) {
         action: "deliver",
         repairedAt,
         details: details.trim(),
+        parts: toPartInputs(parts),
         files: after,
         beforeFiles: before,
       });
@@ -227,6 +236,8 @@ function SubmitForm({ job }: { job: JobDetail }) {
           />
         </div>
       </section>
+
+      <PartsEditor jobId={job.id} value={parts} onChange={setParts} disabled={busy} />
 
       {pending.length > 0 && <PendingSubJobsCard jobId={job.id} pending={pending} />}
 

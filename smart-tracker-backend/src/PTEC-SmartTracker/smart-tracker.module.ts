@@ -10,13 +10,16 @@ import { AuthService } from './service/auth.service';
 import { JobAttatchController } from './controller/job-attatch.controller';
 import { JobController } from './controller/job.controller';
 import { JobMessageController } from './controller/job-message.controller';
+import { LineNotifyController } from './controller/line-notify.controller';
 import { UserController } from './controller/user.controller';
 import { VenderController } from './controller/vender.controller';
 import { Job } from './model/job.model';
 import { JobAttatch } from './model/job-attatch.model';
 import { JobLog } from './model/job-log.model';
 import { JobMessage } from './model/job-message.model';
+import { JobPart } from './model/job-part.model';
 import { JobStatus } from './model/job-status.model';
+import { LineNotify } from './model/line-notify.model';
 import { Role } from './model/role.model';
 import { User } from './model/user.model';
 import { JobAttatchService } from './service/job-attatch.service';
@@ -24,6 +27,8 @@ import { JobMessageService } from './service/job-message.service';
 import { JobService } from './service/job.service';
 import { JobSubService } from './service/job-sub.service';
 import { LineAuthService } from './service/line-auth.service';
+import { LineMessagingService } from './service/line-messaging.service';
+import { LineNotifyService } from './service/line-notify.service';
 import { UserService } from './service/user.service';
 import { VenderService } from './service/vender.service';
 
@@ -38,6 +43,8 @@ import { VenderService } from './service/vender.service';
       JobLog,
       JobAttatch,
       JobMessage,
+      JobPart,
+      LineNotify,
     ]),
     JwtModule.registerAsync({
       inject: [ConfigService],
@@ -53,6 +60,7 @@ import { VenderService } from './service/vender.service';
     JobController,
     JobAttatchController,
     JobMessageController,
+    LineNotifyController,
   ],
   providers: [
     AuthService,
@@ -65,6 +73,8 @@ import { VenderService } from './service/vender.service';
     JobSubService,
     JobAttatchService,
     JobMessageService,
+    LineMessagingService,
+    LineNotifyService,
   ],
 })
 export class SmartTrackerModule {}

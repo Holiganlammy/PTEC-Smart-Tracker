@@ -11,11 +11,11 @@ import {
   Min,
 } from 'class-validator';
 
-export const JOB_GROUPS = ['all', 'open', 'closed'] as const;
+export const JOB_GROUPS = ['all', 'open', 'closed', 'rejected'] as const;
 export type JobGroup = (typeof JOB_GROUPS)[number];
 
 export class ListJobsQuery {
-  /** all = ทั้งหมด, open = กำลังดำเนินการ, closed = ปิดงาน/ยกเลิก */
+  /** all = ทั้งหมด, open = กำลังดำเนินการ (ไม่รวมที่ปฏิเสธ), closed = ปิดงาน/ยกเลิก, rejected = ปฏิเสธงาน รอแอดมินจ่ายต่อ */
   @IsOptional()
   @IsIn(JOB_GROUPS)
   group?: JobGroup;

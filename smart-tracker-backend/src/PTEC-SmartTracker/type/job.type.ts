@@ -76,6 +76,7 @@ export interface JobCounts {
   all: number;
   open: number;
   closed: number;
+  rejected: number;
 }
 
 /** รายการงานแบบแบ่งหน้า */
@@ -163,6 +164,24 @@ export interface JobTeamMember {
   kind: 'accepted' | 'assigned';
 }
 
+/** อะไหล่ 1 รายการที่ใช้ซ่อม (ตาราง Jobs_Parts) — ราคารวมคิดจาก quantity × unitPrice */
+export interface JobPartItem {
+  id: string;
+  name: string;
+  quantity: number;
+  /** บาทต่อ 1 หน่วย */
+  unitPrice: number;
+}
+
+/** ชื่ออะไหล่ที่บริษัทเคยใช้ (Auto Complete หน้าส่งงานซ่อม) — ชื่อเดียวกันรวมเป็นรายการเดียว */
+export interface PartSuggestion {
+  name: string;
+  /** ราคาต่อหน่วยของครั้งล่าสุด */
+  lastUnitPrice: number;
+  /** เคยใช้ในกี่งาน */
+  times: number;
+}
+
 /** งานย่อยที่ผู้รับเหมาหลักมอบหมายต่อให้บริษัทอื่น (การ์ด "มอบหมายงานผู้รับเหมา" ในหน้ารายละเอียดงานแม่) */
 export interface SubJobItem {
   id: string;
@@ -201,6 +220,8 @@ export interface SubJobHistory extends Omit<SubJobItem, 'canCancel'> {
   requestedAt: string;
   repairedAt: string | null;
   repairDetails: string | null;
+  /** อะไหล่ที่ใช้ซ่อม */
+  parts: JobPartItem[];
   timeline: JobTimelineEvent[];
   /** รูปทุกขั้นตอน (ตัวไฟล์ดึงจาก /jobs/:id/subjobs/:subId/attachments/:attId/file) */
   attachments: JobAttatchItem[];
@@ -242,6 +263,8 @@ export interface JobDetail extends JobItem {
   /** ข้อมูลการส่งงานซ่อม */
   repairedAt: string | null;
   repairDetails: string | null;
+  /** อะไหล่ที่ใช้ซ่อม (ว่าง = ไม่ได้ใช้/ยังไม่ส่งงาน) */
+  parts: JobPartItem[];
   /** งานย่อยที่มอบหมายต่อให้บริษัทอื่น (ว่างสำหรับงานย่อยเอง/งานที่ยังไม่มี) */
   subJobs: SubJobItem[];
   /** ผู้ใช้คนนี้เพิ่มงานย่อยได้ตอนนี้ (ปุ่ม "+ เพิ่มผู้รับเหมา") */
