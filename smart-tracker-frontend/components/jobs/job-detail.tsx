@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   AlertTriangleIcon,
+  BuildingIcon,
   ChevronRightIcon,
   ClockIcon,
   MapPinIcon,
@@ -24,6 +25,7 @@ import {
 import { ReassignDialog } from "@/components/admin/reassign-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
+  refOf,
   RoleId,
   type JobAttatch,
   type JobDetail,
@@ -39,6 +41,8 @@ import { SubJobsCard } from "./job-subjobs";
 import { dueRemainingMs as subDueRemainingMs, formatSubDue, subStatusOf } from "./sub-job-format";
 import { useJob } from "./use-job";
 
+const STATUS_PENDING_REVIEW = 1;
+const STATUS_RETURNED = 8;
 const STATUS_REJECTED = 10;
 
 /** สถานะที่แอดมินย้ายงานไปให้บริษัทอื่นได้ (ตรงกับฝั่ง backend: ก่อนส่งมอบ + งานที่ถูกปฏิเสธ) */
@@ -97,6 +101,7 @@ export function JobDetailView({ id }: { id: string }) {
     <JobDetailBody
       job={job}
       isAdmin={gate.me.roleId === RoleId.ADMIN}
+      isBranch={gate.me.roleId === RoleId.BRANCH}
       onAttachmentsChange={(attachments) => setJob((cur) => (cur ? { ...cur, attachments } : cur))}
       onJobChange={setJob}
       onReload={reload}
@@ -121,6 +126,7 @@ function BackButton() {
 export function JobDetailBody({
   job,
   isAdmin,
+  isBranch = false,
   onAttachmentsChange,
   onJobChange,
   onReload,
@@ -128,6 +134,8 @@ export function JobDetailBody({
   job: JobDetail;
   /** แอดมินเปิดดูงานของบริษัทใดก็ได้ (ดู/พิมพ์แชท/ย้ายบริษัท แต่เปลี่ยนสถานะงานไม่ได้) */
   isAdmin: boolean;
+  /** ผู้ใช้สาขา: ติดตามงานของสาขาอย่างเดียว (ไม่มีแชท/งานย่อย/ปุ่มดำเนินการ) */
+  isBranch?: boolean;
   onAttachmentsChange: (next: JobAttatch[]) => void;
   /** เปลี่ยนสถานะสำเร็จ ได้รายละเอียดงานล่าสุด */
   onJobChange: (job: JobDetail) => void;
@@ -139,6 +147,8 @@ export function JobDetailBody({
   const step = currentStep(job);
   const cancelled = step === -1;
   const rejected = job.statusId === STATUS_REJECTED;
+  const returned = job.statusId === STATUS_RETURNED;
+  const waitingDispatch = job.statusId === STATUS_PENDING_REVIEW;
   const rejection = rejected ? [...job.timeline].reverse().find((e) => e.statusId === STATUS_REJECTED) : undefined;
   // งานที่ถูกตีกลับให้แก้ไข: สถานะยังเป็นกำลังดำเนินการ แต่แสดงเป็น "กำลังแก้ไข" (สีแดง)
   const reworkStatus = job.rework ? subStatusOf(job.statusCode, job.statusName, true) : null;
@@ -147,7 +157,7 @@ export function JobDetailBody({
 
   // SLA: เวลาแจ้งงานในฐานข้อมูลเป็นเวลาท้องถิ่น (อ่านเป็น UTC) จึงเทียบกับเวลาปัจจุบันของเครื่องในกรอบเดียวกัน
   const sla = job.priority?.slaHours ?? null;
-  const showSla = sla !== null && !job.closed && !rejected;
+  const showSla = sla !== null && !job.closed && !rejected && !returned;
   const remainingMs = showSla
     ? new Date(job.opsRequestedAt ?? job.requestedAt).getTime() + sla * 3600_000 - (now - new Date().getTimezoneOffset() * 60_000)
     : 0;
@@ -199,7 +209,7 @@ export function JobDetailBody({
       <section className="space-y-3 rounded-2xl border bg-card p-4 shadow-sm">
         <div>
           <p className="text-xs text-muted-foreground">
-            {job.opsJobCode ? `${job.opsJobCode} · ` : ""}
+            {refOf(job) ? `${refOf(job)} · ` : ""}
             <span className="font-mono">[{job.jobCode}]</span>
           </p>
           <h2 className="font-heading text-lg leading-snug font-medium">{job.jobType ?? "งานซ่อม"}</h2>
@@ -214,6 +224,11 @@ export function JobDetailBody({
             <InfoRow icon={<PhoneIcon className="size-4" />}>{job.reporterPhone}</InfoRow>
           )}
           {location && <InfoRow icon={<MapPinIcon className="size-4" />}>{location}</InfoRow>}
+          {isBranch && (
+            <InfoRow icon={<BuildingIcon className="size-4" />}>
+              ผู้รับเหมา: {job.venderName ?? "รอแอดมินเลือก"}
+            </InfoRow>
+          )}
         </dl>
         <button
           type="button"
@@ -247,6 +262,29 @@ export function JobDetailBody({
           <AlertTriangleIcon className="size-4 shrink-0" />
           งานนี้ถูกยกเลิกแล้ว
         </div>
+      ) : returned ? (
+        <section className="space-y-2 rounded-2xl bg-danger/10 p-4 text-danger">
+          <p className="flex items-center gap-1.5 text-sm font-medium">
+            <AlertTriangleIcon className="size-4 shrink-0" />
+            แอดมินตีกลับงานนี้
+          </p>
+          {job.returnReason && (
+            <p className="rounded-lg bg-card px-3 py-2 text-sm whitespace-pre-line text-foreground">
+              เหตุผล: {job.returnReason}
+            </p>
+          )}
+          {isBranch && <p className="text-xs">แก้ไขข้อมูลตามเหตุผลแล้วแจ้งซ่อมใหม่</p>}
+        </section>
+      ) : waitingDispatch ? (
+        <section className="flex items-start gap-2 rounded-2xl bg-warning-soft p-4 text-sm text-warning">
+          <ClockIcon className="mt-0.5 size-4 shrink-0" />
+          <p>รอแอดมินตรวจสอบและเลือกผู้รับเหมา</p>
+        </section>
+      ) : rejected && isBranch ? (
+        <section className="flex items-start gap-2 rounded-2xl bg-warning-soft p-4 text-sm text-warning">
+          <ClockIcon className="mt-0.5 size-4 shrink-0" />
+          <p>ผู้รับเหมารายเดิมรับงานไม่ได้ รอแอดมินจ่ายงานให้รายใหม่</p>
+        </section>
       ) : rejected ? (
         <section className="space-y-2 rounded-2xl bg-danger/10 p-4 text-danger">
           <p className="flex items-center gap-1.5 text-sm font-medium">
@@ -278,16 +316,18 @@ export function JobDetailBody({
         </section>
       )}
 
-      {/* ประวัติโดยละเอียด */}
-      <section className="space-y-3">
-        <h3 className="px-1 text-sm font-medium text-muted-foreground">ประวัติการดำเนินการโดยละเอียด</h3>
-        <div className="rounded-2xl border bg-card p-4 shadow-sm">
-          <Timeline job={job} step={step} onAttachmentsChange={onAttachmentsChange} />
-        </div>
-      </section>
+      {/* ประวัติโดยละเอียด (งานที่ยังไม่ได้จ่าย/ถูกตีกลับ ยังไม่มีขั้นตอนให้แสดง) */}
+      {!waitingDispatch && !returned && (
+        <section className="space-y-3">
+          <h3 className="px-1 text-sm font-medium text-muted-foreground">ประวัติการดำเนินการโดยละเอียด</h3>
+          <div className="rounded-2xl border bg-card p-4 shadow-sm">
+            <Timeline job={job} step={step} readOnly={isBranch} onAttachmentsChange={onAttachmentsChange} />
+          </div>
+        </section>
+      )}
 
       {/* มอบหมายงานผู้รับเหมา (งานย่อย) — ตำแหน่งตาม Figma: ต่อจากประวัติการดำเนินการ */}
-      <SubJobsCard job={job} onChanged={onJobChange} onReload={onReload} />
+      {!isBranch && <SubJobsCard job={job} onChanged={onJobChange} onReload={onReload} />}
 
       {/* สถานะปัจจุบัน + SLA */}
       <section className={`space-y-1.5 rounded-2xl p-4 ${tone.chip}`}>
@@ -322,9 +362,12 @@ export function JobDetailBody({
 
       <JobFiles jobId={job.id} attachments={job.attachments} />
 
-      <JobChat jobId={job.id} />
-
-      <JobActions job={job} onChanged={onJobChange} onReload={onReload} />
+      {!isBranch && (
+        <>
+          <JobChat jobId={job.id} />
+          <JobActions job={job} onChanged={onJobChange} onReload={onReload} />
+        </>
+      )}
 
       {/* งานย่อยย้ายบริษัทไม่ได้ (ผู้รับเหมาหลักมอบหมายใหม่เอง) — server กันซ้ำ */}
       {isAdmin && job.parentJobId === null && REASSIGNABLE_STATUSES.includes(job.statusId) && (
@@ -429,7 +472,7 @@ function FullDetailDialog({
       <DialogContent className="max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
           <DialogDescription className="font-mono text-xs">
-            {job.opsJobCode ? `${job.opsJobCode} · ` : ""}
+            {refOf(job) ? `${refOf(job)} · ` : ""}
             {job.jobCode}
           </DialogDescription>
           <DialogTitle className="text-left">{job.jobType ?? "งานซ่อม"}</DialogTitle>
@@ -473,10 +516,10 @@ function FullDetailDialog({
             </>
           ) : (
             <Field
-              label="คีย์โดย"
+              label={job.opsJobCode ? "คีย์โดย" : "แจ้งผ่านเว็บโดย"}
               value={
                 job.keyedByName
-                  ? `${job.keyedByName} (OPS) · ${dateTimeFormat.format(new Date(job.opsRequestedAt ?? job.requestedAt))}`
+                  ? `${job.keyedByName}${job.opsJobCode ? " (OPS)" : ""} · ${dateTimeFormat.format(new Date(job.opsRequestedAt ?? job.requestedAt))}`
                   : null
               }
             />
@@ -508,7 +551,7 @@ function FullDetailDialog({
                           >
                             <span className="min-w-0">
                               <span className="block truncate">
-                                {h.opsJobCode ?? h.jobCode} · {h.jobType ?? "งานซ่อม"}
+                                {refOf(h) ?? h.jobCode} · {h.jobType ?? "งานซ่อม"}
                               </span>
                               <span className="text-xs text-muted-foreground">
                                 {dateOnlyFormat.format(new Date(h.requestedAt))}

@@ -7,6 +7,7 @@ import {
   InboxIcon,
   MapPinIcon,
   PackageIcon,
+  PlusIcon,
   SearchIcon,
   SlidersHorizontalIcon,
   UserIcon,
@@ -28,6 +29,7 @@ import {
   type JobGroup,
   type Vender,
 } from "@/lib/api";
+import { branchLabel } from "@/lib/utils";
 import { useMemberGate } from "@/lib/use-member-gate";
 import { countActiveFilters, EMPTY_FILTERS, JobFilterSheet } from "./job-filter-sheet";
 
@@ -86,6 +88,8 @@ type ViewProps = {
   venderName: string;
   venderPicker?: VenderPicker;
   isSub?: boolean;
+  /** ผู้ใช้สาขา: ดูงานของสาขาอย่างเดียว + ปุ่มแจ้งซ่อม */
+  isBranch?: boolean;
   group: JobGroup;
   onGroupChange: (group: JobGroup) => void;
   counts: JobCounts | null;
@@ -104,12 +108,12 @@ type ViewProps = {
 
 /**
  * ปุ่มท้ายการ์ด: งานใหม่ = "ดูและรับงาน", กำลังทำ/รออะไหล่ = "ติดตาม" + "ส่งงาน", อื่น ๆ = "ติดตาม"
- * ปุ่มเหล่านี้แค่พาไปหน้าที่ทำรายการ (สิทธิ์จริงเซิร์ฟเวอร์ตรวจอีกชั้น)
+ * ปุ่มเหล่านี้แค่พาไปหน้าที่ทำรายการ (สิทธิ์จริงเซิร์ฟเวอร์ตรวจอีกชั้น) — readOnly (สาขา) มีแค่ "ติดตาม"
  */
-function JobCardActions({ job }: { job: Job }) {
+function JobCardActions({ job, readOnly = false }: { job: Job; readOnly?: boolean }) {
   const detail = `/jobs/${job.id}`;
-  const canAccept = job.statusCode === "new";
-  const canSubmit = job.statusCode === "in_progress" || job.statusCode === "waiting_parts";
+  const canAccept = !readOnly && job.statusCode === "new";
+  const canSubmit = !readOnly && (job.statusCode === "in_progress" || job.statusCode === "waiting_parts");
   return (
     <div className="flex gap-2 border-t pt-3">
       {canAccept ? (
@@ -140,6 +144,7 @@ export function JobListView({
   venderName,
   venderPicker,
   isSub,
+  isBranch,
   group,
   onGroupChange,
   counts,
@@ -197,6 +202,17 @@ export function JobListView({
     <div className="space-y-3 p-4">
       {header}
 
+      {isBranch && (
+        <Button
+          className="h-11 w-full gap-1.5 rounded-xl bg-brand text-white hover:bg-brand/90"
+          nativeButton={false}
+          render={<Link href="/jobs/new" />}
+        >
+          <PlusIcon className="size-4" />
+          แจ้งซ่อม
+        </Button>
+      )}
+
       <div className="flex items-center gap-2">
         <div className="relative min-w-0 flex-1">
           <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -229,11 +245,14 @@ export function JobListView({
         options={filterOptions}
         value={filters}
         onApply={onFiltersChange}
+        hideBranch={isBranch}
       />
 
       <Tabs value={group} onValueChange={(v) => onGroupChange(v as JobGroup)}>
-        <TabsList className="grid h-auto group-data-horizontal/tabs:h-auto w-full grid-cols-4 rounded-2xl p-1">
-          {GROUPS.map((g) => (
+        <TabsList
+          className={`grid h-auto group-data-horizontal/tabs:h-auto w-full rounded-2xl p-1 ${isBranch ? "grid-cols-3" : "grid-cols-4"}`}
+        >
+          {GROUPS.filter((g) => !isBranch || g.value !== "rejected").map((g) => (
             <TabsTrigger
               key={g.value}
               value={g.value}
@@ -267,7 +286,11 @@ export function JobListView({
         <div className="flex flex-col items-center gap-2 px-6 py-14 text-center text-muted-foreground">
           <InboxIcon className="size-10 stroke-1" />
           <p className="text-sm">
-            {isSub && activeFilters === 0 && !query ? "ยังไม่มีงานที่ได้รับมอบหมาย" : "ไม่พบงาน"}
+            {activeFilters === 0 && !query && isSub
+              ? "ยังไม่มีงานที่ได้รับมอบหมาย"
+              : activeFilters === 0 && !query && isBranch
+                ? "ยังไม่มีงานแจ้งซ่อม"
+                : "ไม่พบงาน"}
           </p>
         </div>
       ) : (
@@ -280,7 +303,9 @@ export function JobListView({
               <JobCard
                 key={job.id}
                 job={job}
-                footer={<JobCardActions job={job} />}
+                venderName={isBranch ? (job.venderName ?? "รอแอดมินเลือกผู้รับเหมา") : undefined}
+                hideOrigin={isBranch}
+                footer={<JobCardActions job={job} readOnly={isBranch} />}
               />
             ))}
           </div>
@@ -304,10 +329,13 @@ export function JobListView({
 export function JobCard({
   job,
   venderName,
+  hideOrigin = false,
   footer,
 }: {
   job: Job;
   venderName?: string | null;
+  /** ไม่แสดงป้ายที่มาของงาน (ลูกค้าตรง/รับช่วง) ซึ่งเป็นมุมมองของผู้รับเหมา */
+  hideOrigin?: boolean;
   footer?: React.ReactNode;
 }) {
   const tone = TONES[STATUS_TONE[job.statusCode] ?? "muted"];
@@ -334,7 +362,7 @@ export function JobCard({
 
         <div className="space-y-1">
           <h3 className="font-heading text-base leading-snug font-medium">{job.jobType ?? "งานซ่อม"}</h3>
-          <OriginTags job={job} />
+          {!hideOrigin && <OriginTags job={job} />}
           {job.details && (
             <p className="line-clamp-2 text-sm leading-relaxed whitespace-pre-line text-muted-foreground">
               {job.details}
@@ -369,6 +397,7 @@ export function JobCard({
             <span className="truncate font-mono">
               {job.jobCode}
               {job.opsJobCode && <span className="text-muted-foreground/70"> · OPS {job.opsJobCode}</span>}
+              {job.refCode && <span className="text-muted-foreground/70"> · Ref {job.refCode}</span>}
             </span>
           </Row>
         </dl>
@@ -440,6 +469,7 @@ function readPickedVender(): string | null {
 export function JobList() {
   const gate = useMemberGate();
   const isAdmin = gate.name === "ready" && gate.me.roleId === RoleId.ADMIN;
+  const isBranch = gate.name === "ready" && gate.me.roleId === RoleId.BRANCH;
   const [picked, setPicked] = useState<string | null>(readPickedVender); // บริษัทที่แอดมินเลือก (null = ยังไม่เคยเลือก)
   const [venders, setVenders] = useState<Vender[] | null>(null);
   const [group, setGroup] = useState<JobGroup>("open"); // เปิดมาเห็นงานที่ยังทำอยู่ก่อน
@@ -557,7 +587,12 @@ export function JobList() {
 
   return (
     <JobListView
-        venderName={gate.me.venderName ?? gate.me.venderCode ?? "ยังไม่ระบุบริษัท"}
+        venderName={
+          isBranch
+            ? branchLabel(gate.me.branchName ?? gate.me.branchCode)
+            : (gate.me.venderName ?? gate.me.venderCode ?? "ยังไม่ระบุบริษัท")
+        }
+        isBranch={isBranch}
         venderPicker={
           isAdmin ? { venders: venderOptions, value: venderCode ?? "", onChange: changeVender } : undefined
         }

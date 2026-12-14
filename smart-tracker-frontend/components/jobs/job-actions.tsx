@@ -13,7 +13,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
-import { api, ApiError, type JobAction, type JobDetail } from "@/lib/api";
+import { api, ApiError, refOf, type JobAction, type JobDetail } from "@/lib/api";
 import { PhotoPicker } from "./photo-picker";
 import { pendingSubJobs } from "./sub-job-format";
 
@@ -209,7 +209,7 @@ function ActionForm({
     <>
       <DialogHeader>
         <DialogDescription className="font-mono text-xs">
-          {job.opsJobCode ? `${job.opsJobCode} · ` : ""}
+          {refOf(job) ? `${refOf(job)} · ` : ""}
           {job.jobCode}
         </DialogDescription>
         <DialogTitle className="text-left">{copy.title}</DialogTitle>

@@ -6,6 +6,8 @@ export enum RoleId {
   HEAD = 2,
   SUB_CONTRACTOR = 3,
   ADMIN = 4,
+  /** พนักงานสาขา: แจ้งซ่อม/ติดตามงานของสาขาตัวเอง (docs/sql/22) */
+  BRANCH = 5,
 }
 
 /** ตาราง dbo.roles — ตารางอ้างอิงสิทธิ์ผู้ใช้ (users.role_id อ้างมาที่นี่) */

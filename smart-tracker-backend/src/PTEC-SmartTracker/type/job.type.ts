@@ -19,6 +19,8 @@ export interface JobItem {
   jobCode: string;
   /** เลขงานของ OPS (ถ้ามาจาก OPS) */
   opsJobCode: string | null;
+  /** เลข Ref ของงานที่สร้างจากเว็บ (null = งานจาก OPS ใช้ opsJobCode) */
+  refCode: string | null;
   venderCode: string;
   requestedAt: string;
   branchCode: string | null;
@@ -46,6 +48,8 @@ export interface JobItem {
   subJobCount?: number;
   /** เฉพาะรายการงาน: งานย่อยที่ถูกตีกลับให้แก้ไขและยังไม่ได้ส่งใหม่ */
   reworking?: boolean;
+  /** เฉพาะรายการงานของผู้ใช้สาขา: ชื่อผู้รับเหมา (null = ยังไม่ได้เลือก) */
+  venderName?: string | null;
 }
 
 /** ประเภทงานของ OPS (ตาราง JobType) */
@@ -57,6 +61,8 @@ export interface JobTypeItem {
 /** งานในคิวตรวจของแอดมิน (มีชื่อบริษัทผู้รับเหมาเพิ่ม) */
 export interface ReviewJobItem extends JobItem {
   venderName: string | null;
+  /** งานจาก OPS ที่ยังเป็นของ SCT — ต้องเลือกผู้รับเหมาก่อนจ่ายงาน */
+  needsVender: boolean;
 }
 
 /** งานที่บริษัทปฏิเสธ รอแอดมินจ่ายให้บริษัทอื่น (GET /jobs/rejected) */
@@ -104,6 +110,7 @@ export type JobRow = Omit<
   | 'parentVenderName'
   | 'subJobCount'
   | 'reworking'
+  | 'venderName'
 > & {
   closed: boolean | number;
   requestedAt: Date;
@@ -143,6 +150,7 @@ export interface JobHistoryItem {
   id: string;
   jobCode: string;
   opsJobCode: string | null;
+  refCode: string | null;
   jobType: string | null;
   requestedAt: string;
   statusCode: string;
@@ -273,4 +281,8 @@ export interface JobDetail extends JobItem {
   subJobOrigin: SubJobOrigin | null;
   /** มีค่าเมื่องานย่อยถูกตีกลับให้แก้ไขและยังไม่ได้ส่งงานใหม่ */
   rework: JobRework | null;
+  /** ชื่อผู้รับเหมาของงาน (null = ยังไม่ได้เลือก) */
+  venderName: string | null;
+  /** เหตุผลที่แอดมินตีกลับ (เฉพาะงานสถานะตีกลับ) */
+  returnReason: string | null;
 }

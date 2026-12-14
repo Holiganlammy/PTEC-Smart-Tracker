@@ -13,7 +13,7 @@ import { JobEditDialog } from "./job-edit-dialog";
 import { JobReviewDialog } from "./job-review-dialog";
 import { RejectDialog } from "./reject-dialog";
 
-/** คิวตรวจงานจาก OPS (เฉพาะ admin): อนุมัติ = ส่งให้ผู้รับเหมา, ตีกลับ = ส่งกลับพร้อมเหตุผล */
+/** คิวงานรอจ่าย จาก OPS และที่สาขาแจ้ง (เฉพาะ admin): เลือกผู้รับเหมาแล้วจ่ายงาน, ตีกลับ = ส่งกลับพร้อมเหตุผล */
 export function JobReview({ onTotal }: { onTotal?: (total: number) => void } = {}) {
   const gate = useAdminGate();
   const [query, setQuery] = useState("");
@@ -48,7 +48,7 @@ export function JobReview({ onTotal }: { onTotal?: (total: number) => void } = {
         setJobs((prev) => (nextPage === 1 || !prev ? res.items : [...prev, ...res.items]));
       } catch (e) {
         if (id !== requestId.current) return;
-        const message = e instanceof Error ? e.message : "โหลดคิวตรวจไม่สำเร็จ";
+        const message = e instanceof Error ? e.message : "โหลดคิวงานไม่สำเร็จ";
         if (nextPage === 1) setError(message);
         else toast.error("โหลดเพิ่มไม่สำเร็จ", { description: message });
       }
@@ -144,12 +144,12 @@ export function JobReview({ onTotal }: { onTotal?: (total: number) => void } = {
       ) : jobs.length === 0 ? (
         <div className="flex flex-col items-center gap-2 px-6 py-14 text-center text-muted-foreground">
           <InboxIcon className="size-10 stroke-1" />
-          <p className="text-sm">ไม่มีงานรอตรวจ</p>
+          <p className="text-sm">ไม่มีงานรอจ่าย</p>
         </div>
       ) : (
         <>
           <p className="px-1 text-xs text-muted-foreground">
-            รอตรวจ {total.toLocaleString("th-TH")} งาน (เรียงจากเข้ามาก่อน)
+            รอจ่ายงาน {total.toLocaleString("th-TH")} งาน (เรียงจากเข้ามาก่อน)
           </p>
           <div className="space-y-3">
             {jobs.map((job) => (
@@ -170,11 +170,16 @@ export function JobReview({ onTotal }: { onTotal?: (total: number) => void } = {
               >
                 <JobCard
                   job={job}
-                  venderName={job.venderName}
+                  venderName={job.needsVender ? "ยังไม่เลือกผู้รับเหมา" : job.venderName}
                   footer={
                     <div className="flex items-center justify-between border-t pt-3 text-sm font-medium text-brand">
-                      ตรวจสอบและอนุมัติ
-                      <ChevronRightIcon className="size-4" />
+                      ตรวจสอบและจ่ายงาน
+                      <span className="flex items-center gap-1.5">
+                        <span className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+                          {job.opsJobCode ? "จาก OPS" : "สาขาแจ้ง"}
+                        </span>
+                        <ChevronRightIcon className="size-4" />
+                      </span>
                     </div>
                   }
                 />
@@ -198,9 +203,9 @@ export function JobReview({ onTotal }: { onTotal?: (total: number) => void } = {
         job={viewing}
         busy={viewing !== null && busyId === viewing.id}
         onClose={() => setViewing(null)}
-        onApprove={(job) =>
+        onApprove={(job, vender) =>
           // act แจ้ง toast เองและเอาออกจากคิวแล้ว (รวมกรณีงานถูกตรวจไปแล้ว) — ล้มเหลวอื่น ๆ ให้ modal ค้างไว้ลองใหม่
-          void act(job, () => api.approveJob(job.id), "อนุมัติแล้ว ส่งให้ผู้รับเหมา")
+          void act(job, () => api.approveJob(job.id, vender.venderCode), `จ่ายงานให้ ${vender.venderName} แล้ว`)
             .then(() => setViewing(null))
             .catch(() => {})
         }

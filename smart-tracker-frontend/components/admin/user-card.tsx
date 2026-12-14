@@ -3,7 +3,8 @@
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { BuildingIcon, MailIcon, MessageCircleIcon, PhoneIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import type { AdminUser, UserStatus } from "@/lib/api";
+import { RoleId, type AdminUser, type UserStatus } from "@/lib/api";
+import { branchLabel } from "@/lib/utils";
 
 export const STATUS_VIEW: Record<UserStatus, { label: string; className: string }> = {
   pending: { label: "รอตรวจสอบ", className: "bg-warning-soft text-warning" },
@@ -22,6 +23,9 @@ type Props = {
 export function UserCard({ user, busy, onApprove, onReject }: Props) {
   const fullName = [user.firstName, user.lastName].filter(Boolean).join(" ");
   const status = STATUS_VIEW[user.status];
+  const isBranch = user.roleId === RoleId.BRANCH;
+  const orgCode = isBranch ? user.branchCode : user.venderCode;
+  const orgName = isBranch ? branchLabel(user.branchName ?? user.branchCode) : (user.venderName ?? user.venderCode ?? "-");
   const created = new Date(user.createdAt).toLocaleDateString("th-TH", {
     day: "numeric",
     month: "short",
@@ -47,10 +51,8 @@ export function UserCard({ user, busy, onApprove, onReject }: Props) {
 
       <dl className="space-y-1.5 text-sm">
         <Row icon={<BuildingIcon className="size-4" />}>
-          <span className="block truncate">{user.venderName ?? user.venderCode ?? "-"}</span>
-          {user.venderCode && (
-            <span className="block font-mono text-xs text-muted-foreground">{user.venderCode}</span>
-          )}
+          <span className="block truncate">{orgName}</span>
+          {orgCode && <span className="block font-mono text-xs text-muted-foreground">{orgCode}</span>}
         </Row>
         <Row icon={<PhoneIcon className="size-4" />}>{user.phoneNumber}</Row>
         {user.email && (

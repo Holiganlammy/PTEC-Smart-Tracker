@@ -2,13 +2,13 @@ import { Column, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
 
 /** ชนิดเหตุการณ์ในประวัติงาน (ค่าที่เก็บใน Jobs_Logs.action) */
 export enum JobLogAction {
-  /** งานเข้าระบบจาก OPS (บันทึกโดย SP STrack_Send_AcceptJobs_V2) */
+  /** งานเข้าระบบ: จาก OPS (store Ops_Receive_Job, docs/sql/24) สาขาแจ้ง หรือแอดมินสร้าง */
   CREATED = 'created',
   /** แอดมินแก้ข้อมูลงาน */
   UPDATED = 'updated',
   APPROVED = 'approved',
   RETURNED = 'returned',
-  /** ยกเลิกอัตโนมัติ เมื่อ OPS ส่งงานเดิมมาซ้ำ (บันทึกโดย SP) */
+  /** ยกเลิกอัตโนมัติ เมื่อ OPS เปลี่ยน Supplier/ประเภทงานขณะงานยังไม่จ่าย (บันทึกโดย store Ops_Receive_Job) */
   CANCELLED = 'cancelled',
   /** มอบหมายงานให้ผู้รับเหมาช่วง */
   ASSIGNED = 'assigned',

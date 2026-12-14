@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -13,7 +13,8 @@ import {
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { api, ApiError, type Vender } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
+import { useDispatchVenders } from "./dispatch-vender-field";
 import { VenderCombobox } from "./vender-combobox";
 
 export type ReassignTarget = {
@@ -56,25 +57,10 @@ function ReassignForm({
   onDone: () => void;
   onStale?: () => void;
 }) {
-  const [venders, setVenders] = useState<Vender[] | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const { venders, error: loadError, retry } = useDispatchVenders();
   const [venderCode, setVenderCode] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-
-  useEffect(() => {
-    let cancelled = false;
-    api
-      .getVenders()
-      .then((list) => !cancelled && setVenders(list))
-      .catch((e: unknown) => {
-        if (!cancelled) setLoadError(e instanceof Error ? e.message : "โหลดรายชื่อบริษัทไม่สำเร็จ");
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [attempt]);
 
   const current = venders?.find((v) => v.venderCode === job.venderCode) ?? null;
   const options = useMemo(() => venders?.filter((v) => v.venderCode !== job.venderCode) ?? [], [venders, job.venderCode]);
@@ -121,14 +107,7 @@ function ReassignForm({
           {loadError ? (
             <div className="space-y-2">
               <p className="text-xs text-danger">{loadError}</p>
-              <Button
-                variant="outline"
-                className="h-10 rounded-xl"
-                onClick={() => {
-                  setLoadError(null);
-                  setAttempt((n) => n + 1);
-                }}
-              >
+              <Button variant="outline" className="h-10 rounded-xl" onClick={retry}>
                 ลองอีกครั้ง
               </Button>
             </div>

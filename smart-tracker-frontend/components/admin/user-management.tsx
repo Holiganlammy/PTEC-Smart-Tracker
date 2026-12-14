@@ -16,7 +16,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { api, type AdminUser } from "@/lib/api";
+import { api, RoleId, type AdminUser } from "@/lib/api";
+import { branchLabel } from "@/lib/utils";
 import { GateScreen, useAdminGate } from "./admin-gate";
 import { EditUserDialog } from "./edit-user-dialog";
 import { STATUS_VIEW } from "./user-card";
@@ -180,7 +181,11 @@ function ManagedUserCard({
 
       <dl className="space-y-1.5 text-sm">
         <Row icon={<BuildingIcon className="size-4" />}>
-          <span className="block truncate">{user.venderName ?? user.venderCode ?? "-"}</span>
+          <span className="block truncate">
+            {user.roleId === RoleId.BRANCH
+              ? branchLabel(user.branchName ?? user.branchCode)
+              : (user.venderName ?? user.venderCode ?? "-")}
+          </span>
         </Row>
         <Row icon={<PhoneIcon className="size-4" />}>{user.phoneNumber}</Row>
         {user.email && (

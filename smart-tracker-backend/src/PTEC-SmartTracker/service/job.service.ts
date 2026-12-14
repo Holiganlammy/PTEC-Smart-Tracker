@@ -49,6 +49,8 @@ import type {
   SubJobItem,
   SubJobOrigin,
 } from '../type/job.type';
+import { BranchService } from './branch.service';
+import { DISPATCH_VENDER_CODE } from './dispatch-rules';
 import {
   JobAttatchService,
   type AccessibleJob,
@@ -136,6 +138,17 @@ const HIDDEN_FROM_CONTRACTOR = [
   JobStatusId.RETURNED,
 ];
 
+/** ชื่อสถานะที่ผู้ใช้สาขาเห็น (ขั้นภายในของแอดมิน/ผู้รับเหมาแสดงเป็นการรอจ่ายงาน) */
+const BRANCH_STATUS_NAME: Record<number, string> = {
+  [JobStatusId.PENDING_REVIEW]: 'รอจ่ายงาน',
+  [JobStatusId.REJECTED]: 'รอจ่ายงานใหม่',
+};
+
+/** ผู้ดูประวัติของงาน — มีผลว่าเห็นช่วงไหนและเห็นหมายเหตุไหม */
+type TimelineViewer = 'admin' | 'branch' | 'contractor';
+
+const isBranch = (user: User) => Number(user.roleId) === Number(RoleId.BRANCH);
+
 /** เขตเวลาของผู้ใช้ (ระบบใช้เวลาไทยทั้งหมด ไม่มีเวลาออมแสง) — แปลงเวลาบนนาฬิกาที่ผู้ใช้กรอกเป็นเวลาจริง */
 const LOCAL_TZ_OFFSET = '+07:00';
 
@@ -168,6 +181,7 @@ export class JobService {
     @InjectDataSource(OPS_CONNECTION) private readonly ops: DataSource,
     private readonly venderService: VenderService,
     private readonly attatchService: JobAttatchService,
+    private readonly branchService: BranchService,
   ) {}
 
   /** ประเภทงานของ OPS ที่ยังใช้งาน (ให้แอดมินเลือกตอนแก้ไขงาน) */
@@ -192,6 +206,7 @@ export class JobService {
         'j.id AS id',
         'j.jobCode AS jobCode',
         'j.opsJobCode AS opsJobCode',
+        'j.refCode AS refCode',
         'j.venderCode AS venderCode',
         'j.requestedAt AS requestedAt',
         'j.branchCode AS branchCode',
@@ -353,7 +368,7 @@ export class JobService {
     const term = q?.trim();
     if (!term) return;
     qb.andWhere(
-      '(j.jobCode LIKE :q OR j.opsJobCode LIKE :q OR j.details LIKE :q)',
+      '(j.jobCode LIKE :q OR j.opsJobCode LIKE :q OR j.refCode LIKE :q OR j.details LIKE :q)',
       { q: `%${term}%` },
     );
   }
@@ -371,11 +386,19 @@ export class JobService {
     return code;
   }
 
+  /** สาขาของผู้ใช้ role สาขา (null = ไม่ใช่ผู้ใช้สาขา) */
+  private async branchOf(user: User): Promise<string | null> {
+    return isBranch(user)
+      ? this.branchService.requireCodeOfUser(user.id)
+      : null;
+  }
+
   /**
-   * บริษัทที่ใช้ตรวจสิทธิ์เข้าถึงงานใบหนึ่ง: ผู้รับเหมา = บริษัทของตัวเอง, แอดมิน = บริษัทของงานนั้น (เปิดดูได้ทุกบริษัท)
+   * บริษัทที่ใช้ตรวจสิทธิ์เข้าถึงงานใบหนึ่ง: ผู้รับเหมา = บริษัทของตัวเอง,
+   * แอดมิน/สาขา = บริษัทของงานนั้น (สาขาถูกจำกัดด้วยรหัสสาขาใน scope อีกชั้น)
    */
   private async resolveJobVender(user: User, id: string): Promise<string> {
-    if (Number(user.roleId) !== Number(RoleId.ADMIN)) {
+    if (Number(user.roleId) !== Number(RoleId.ADMIN) && !isBranch(user)) {
       return this.resolveVender(user);
     }
     const job = await this.jobs.findOne({
@@ -390,13 +413,21 @@ export class JobService {
    * ขอบเขตงานที่ผู้ใช้เห็นได้: ของบริษัทตัวเอง และไม่รวมสถานะรอตรวจ/ตีกลับ (กรองฝั่ง server)
    * ผู้รับเหมาช่วงเห็นเฉพาะงานที่ได้รับมอบหมายให้ตัวเอง
    * includeHidden = true เฉพาะตอนแอดมินเปิดดูงานใบเดียว (เช่น ตรวจงานในคิวรอตรวจ) — รายการงานยังซ่อนตามเดิม
+   * ผู้ใช้สาขา: งานหลักทุกใบของสาขาตัวเอง (ทุกบริษัท รวมที่รอจ่าย/ตีกลับ) ไม่เห็นงานย่อย
    */
   private scope<T extends object>(
     qb: SelectQueryBuilder<T>,
     user: User,
     venderCode: string,
     includeHidden = false,
+    branchCode: string | null = null,
   ) {
+    if (isBranch(user)) {
+      qb.where('j.branchCode = :ownBranch AND j.parentJobId IS NULL', {
+        ownBranch: branchCode ?? '',
+      });
+      return qb;
+    }
     qb.where('j.venderCode = :venderCode', { venderCode });
     if (!includeHidden) {
       qb.andWhere('j.statusId NOT IN (:...hidden)', {
@@ -460,19 +491,35 @@ export class JobService {
   }
 
   async listForUser(user: User, query: ListJobsQuery): Promise<JobList> {
-    const venderCode = this.resolveVender(user, query.venderCode);
+    const branchCode = await this.branchOf(user);
+    const venderCode =
+      branchCode === null ? this.resolveVender(user, query.venderCode) : '';
     const page = query.page ?? 1;
     const pageSize = query.pageSize ?? 20;
 
-    const qb = this.scope(this.baseQuery(), user, venderCode);
+    const qb = this.scope(
+      this.baseQuery(),
+      user,
+      venderCode,
+      false,
+      branchCode,
+    );
     this.applyFilters(qb, query);
     const counts = await this.countByGroup(qb);
+    // สาขาไม่มีกลุ่ม "ปฏิเสธ" แยก — งานที่ผู้รับเหมาปฏิเสธยังเป็นงานที่ดำเนินการอยู่
+    if (branchCode !== null) {
+      counts.open += counts.rejected;
+      counts.rejected = 0;
+    }
 
     const rejectedId = JobStatusId.REJECTED;
     if (query.group === 'open') {
-      qb.andWhere('s.isClosed = 0 AND j.statusId <> :rejectedId', {
-        rejectedId,
-      });
+      qb.andWhere(
+        branchCode === null
+          ? 's.isClosed = 0 AND j.statusId <> :rejectedId'
+          : 's.isClosed = 0',
+        { rejectedId },
+      );
     }
     if (query.group === 'closed') qb.andWhere('s.isClosed = 1');
     if (query.group === 'rejected') {
@@ -480,7 +527,26 @@ export class JobService {
     }
 
     const { items, total } = await this.fetchPage(qb, page, pageSize, 'DESC');
+    if (branchCode !== null) await this.toBranchItems(items);
     return { items, total, page, pageSize, counts };
+  }
+
+  /** การ์ดงานของผู้ใช้สาขา: มีชื่อผู้รับเหมา ใช้ชื่อสถานะแบบสาขา และตัดรายละเอียดภายในของผู้รับเหมา */
+  private async toBranchItems(items: JobItem[]): Promise<void> {
+    const names = await this.venderService.getNames(
+      items.map((i) => i.venderCode),
+    );
+    for (const item of items) {
+      item.venderName =
+        item.venderCode === DISPATCH_VENDER_CODE
+          ? null
+          : (names.get(item.venderCode) ?? item.venderCode);
+      item.statusName =
+        BRANCH_STATUS_NAME[Number(item.statusId)] ?? item.statusName;
+      item.assigneeId = null;
+      item.assigneeName = null;
+      delete item.subJobCount;
+    }
   }
 
   /** ตัวเลือกของตัวกรอง: สถานะที่ผู้ใช้เห็นได้ + สาขาที่มีงานอยู่ในขอบเขตของผู้ใช้ */
@@ -488,12 +554,23 @@ export class JobService {
     user: User,
     venderCode?: string,
   ): Promise<JobFilterOptions> {
-    const vender = this.resolveVender(user, venderCode);
+    const forBranch = isBranch(user);
+    const vender = forBranch ? '' : this.resolveVender(user, venderCode);
 
     const statuses = await this.statuses.find({
       where: { active: true },
       order: { sortOrder: 'ASC', id: 'ASC' },
     });
+    const toOption = (s: JobStatus) => ({
+      id: s.id,
+      code: s.code,
+      name: (forBranch && BRANCH_STATUS_NAME[Number(s.id)]) || s.nameTh,
+      closed: Boolean(s.isClosed),
+    });
+    // สาขาเห็นทุกสถานะ และมีสาขาเดียว จึงไม่ต้องมีตัวกรองสาขา
+    if (forBranch) {
+      return { statuses: statuses.map(toOption), branches: [] };
+    }
 
     const qb = this.scope(
       this.jobs
@@ -513,12 +590,7 @@ export class JobService {
     return {
       statuses: statuses
         .filter((s) => !HIDDEN_FROM_CONTRACTOR.includes(s.id))
-        .map((s) => ({
-          id: s.id,
-          code: s.code,
-          name: s.nameTh,
-          closed: Boolean(s.isClosed),
-        })),
+        .map(toOption),
       branches: branches
         .map((b) => ({ code: b.code, name: b.name ?? b.code }))
         .sort((a, b) => a.name.localeCompare(b.name, 'th')),
@@ -527,12 +599,15 @@ export class JobService {
 
   /** รายละเอียดงานหนึ่งใบ (ต้องอยู่ในขอบเขตที่ผู้ใช้เห็นได้) — อ่านจากตาราง Jobs ของเราทั้งหมด */
   async getDetail(user: User, id: string): Promise<JobDetail> {
+    const branchCode = await this.branchOf(user);
+    const forBranch = branchCode !== null;
     const venderCode = await this.resolveJobVender(user, id);
     const qb = this.scope(
       this.baseQuery(),
       user,
       venderCode,
       Number(user.roleId) === Number(RoleId.ADMIN),
+      branchCode,
     ).andWhere('j.id = :id', { id });
     const row = (await qb.limit(1).getRawMany<JobRow>())[0];
     if (!row) throw new NotFoundException('ไม่พบงาน');
@@ -555,21 +630,28 @@ export class JobService {
       subJobOrigin,
       rework,
       parts,
+      venderNames,
     ] = await Promise.all([
-      this.getTimeline(id, Number(user.roleId) === Number(RoleId.ADMIN)),
-      this.getHistory(user, venderCode, {
-        id,
-        branchCode: row.branchCode,
-        jobType: row.jobType,
-        opsJobDetailId: full?.opsJobDetailId ?? null,
-      }),
+      this.getTimeline(id, this.timelineViewer(user)),
+      this.getHistory(
+        user,
+        venderCode,
+        {
+          id,
+          branchCode: row.branchCode,
+          jobType: row.jobType,
+          opsJobDetailId: full?.opsJobDetailId ?? null,
+        },
+        branchCode,
+      ),
       this.attatchService.list(user, {
         id,
         statusId: row.statusId,
         venderCode,
       }),
       this.getTeam(venderCode, ownership),
-      isSubJob
+      // สาขาไม่เห็นงานย่อยและอะไหล่ (เรื่องภายใน/ราคาของผู้รับเหมา)
+      isSubJob || forBranch
         ? Promise.resolve([])
         : this.getSubJobs(id, {
             canManage: canAdd,
@@ -579,11 +661,26 @@ export class JobService {
       isSubJob
         ? this.activeRework(id, Number(row.statusId))
         : Promise.resolve(null),
-      this.getParts(id),
+      forBranch ? Promise.resolve([]) : this.getParts(id),
+      this.venderService.getNames([venderCode]),
     ]);
 
+    const item = this.toItem(row);
+    if (forBranch) {
+      item.statusName =
+        BRANCH_STATUS_NAME[Number(item.statusId)] ?? item.statusName;
+    }
+
     return {
-      ...this.toItem(row),
+      ...item,
+      venderName:
+        venderCode === DISPATCH_VENDER_CODE
+          ? null
+          : (venderNames.get(venderCode) ?? venderCode),
+      returnReason:
+        Number(row.statusId) === Number(JobStatusId.RETURNED)
+          ? (full?.reviewNote ?? null)
+          : null,
       team,
       priority:
         full?.priorityName || full?.slaHours != null
@@ -799,7 +896,7 @@ export class JobService {
           },
         }),
         this.statuses.findOne({ where: { id: sub.statusId } }),
-        this.getTimeline(sub.id, Number(user.roleId) === Number(RoleId.ADMIN)),
+        this.getTimeline(sub.id, this.timelineViewer(user)),
         this.attatchService.list(user, sub),
         this.getParts(sub.id),
       ]);
@@ -1180,6 +1277,7 @@ export class JobService {
     /** บริษัทของงาน ณ ตอนนี้ (scope กรองด้วยรหัสนี้อยู่แล้ว) */
     venderCode: string;
   }> {
+    const branchCode = await this.branchOf(user);
     const venderCode = await this.resolveJobVender(user, id);
     const row = await this.scope(
       this.jobs
@@ -1192,6 +1290,7 @@ export class JobService {
       user,
       venderCode,
       Number(user.roleId) === Number(RoleId.ADMIN),
+      branchCode,
     )
       .andWhere('j.id = :id', { id })
       .limit(1)
@@ -1221,6 +1320,7 @@ export class JobService {
       jobType: string | null;
       opsJobDetailId: string | null;
     },
+    ownBranch: string | null,
   ): Promise<JobHistoryItem[]> {
     if (!job.branchCode && !job.opsJobDetailId) return [];
     const qb = this.scope(
@@ -1231,6 +1331,7 @@ export class JobService {
           'j.id AS id',
           'j.jobCode AS jobCode',
           'j.opsJobCode AS opsJobCode',
+          'j.refCode AS refCode',
           'j.jobType AS jobType',
           'j.requestedAt AS requestedAt',
           'j.branchCode AS branchCode',
@@ -1240,6 +1341,8 @@ export class JobService {
         ]),
       user,
       venderCode,
+      false,
+      ownBranch,
     ).andWhere('j.id <> :excludeId', { excludeId: job.id });
 
     qb.andWhere(
@@ -1264,6 +1367,7 @@ export class JobService {
         id: string;
         jobCode: string;
         opsJobCode: string | null;
+        refCode: string | null;
         jobType: string | null;
         requestedAt: Date;
         branchCode: string | null;
@@ -1295,6 +1399,7 @@ export class JobService {
         id: r.id,
         jobCode: r.jobCode,
         opsJobCode: r.opsJobCode,
+        refCode: r.refCode,
         jobType: r.jobType,
         requestedAt: new Date(r.requestedAt).toISOString(),
         statusCode: r.statusCode,
@@ -1305,17 +1410,22 @@ export class JobService {
     return ORDER.flatMap((k) => grouped[k]);
   }
 
+  private timelineViewer(user: User): TimelineViewer {
+    if (Number(user.roleId) === Number(RoleId.ADMIN)) return 'admin';
+    return isBranch(user) ? 'branch' : 'contractor';
+  }
+
   /** เหตุการณ์เปลี่ยนสถานะของงาน (ไม่รวมขั้นตรวจของแอดมิน: รอตรวจ/ตีกลับ) เรียงเก่า → ใหม่ */
   private async getTimeline(
     jobId: string,
-    isAdmin: boolean,
+    viewer: TimelineViewer,
   ): Promise<JobTimelineEvent[]> {
     let logs = await this.jobs.manager.find(JobLog, {
       where: { jobId, toStatusId: Not(IsNull()) },
       order: { id: 'ASC' },
     });
-    // งานที่แอดมินย้ายมาให้บริษัทนี้: บริษัทเห็นประวัติเริ่มจากตอนที่ย้ายมา (ไม่เห็นของบริษัทเดิม) — แอดมินเห็นทั้งหมด
-    if (!isAdmin) {
+    // งานที่แอดมินย้ายมาให้บริษัทนี้: บริษัทเห็นประวัติเริ่มจากตอนที่ย้ายมา (ไม่เห็นของบริษัทเดิม) — แอดมิน/สาขาเห็นทั้งหมด
+    if (viewer === 'contractor') {
       const moved = logs
         .map((l) => l.action)
         .lastIndexOf(JobLogAction.REASSIGNED);
@@ -1344,8 +1454,12 @@ export class JobService {
       statusId: e.toStatusId!,
       at: new Date(e.createdAt).toISOString(),
       actorName: e.actorId ? (names.get(e.actorId) ?? null) : null,
-      // หมายเหตุตอนแอดมินย้ายบริษัทเป็นข้อมูลภายใน ไม่ให้บริษัทใหม่เห็น
-      note: !isAdmin && e.action === JobLogAction.REASSIGNED ? null : e.note,
+      // หมายเหตุตอนแอดมินย้ายบริษัทเป็นข้อมูลภายใน ไม่ให้บริษัทใหม่เห็น (สาขาไม่เห็นเหตุผลที่ปฏิเสธด้วย)
+      note:
+        (viewer !== 'admin' && e.action === JobLogAction.REASSIGNED) ||
+        (viewer === 'branch' && e.action === JobLogAction.REJECTED)
+          ? null
+          : e.note,
     }));
   }
 
@@ -1424,6 +1538,7 @@ export class JobService {
       items: items.map((i) => ({
         ...i,
         venderName: names.get(i.venderCode) ?? null,
+        needsVender: i.venderCode === DISPATCH_VENDER_CODE,
       })),
       total,
       page,
@@ -1512,7 +1627,10 @@ export class JobService {
    * เปลี่ยนแบบมีเงื่อนไข (สถานะ + บริษัทเดิม) กันแอดมินสองคนกดพร้อมกัน บันทึกประวัติในทรานแซกชันเดียวกัน
    */
   async reassign(adminId: string, id: string, dto: ReassignJobDto) {
-    if (!(await this.venderService.exists(dto.venderCode))) {
+    if (
+      dto.venderCode === DISPATCH_VENDER_CODE ||
+      !(await this.venderService.exists(dto.venderCode))
+    ) {
       throw new BadRequestException('ไม่พบบริษัทนี้');
     }
     return this.jobs.manager.transaction(async (em) => {
@@ -1611,9 +1729,31 @@ export class JobService {
     });
   }
 
-  /** อนุมัติ → สถานะ "แจ้งงาน" (ผู้รับเหมาเริ่มเห็น) */
-  approve(id: string, adminId: string) {
-    return this.review(id, adminId, JobStatusId.NEW, null);
+  /**
+   * จ่ายงาน → สถานะ "แจ้งงาน" (ผู้รับเหมาเริ่มเห็น)
+   * งานจาก OPS เข้ามาเป็นของ SCT แอดมินจึงต้องเลือกผู้รับเหมาที่จะทำจริง (venderCode)
+   */
+  async approve(id: string, adminId: string, venderCode?: string) {
+    const job = await this.jobs.findOne({
+      where: { id },
+      select: { id: true, venderCode: true },
+    });
+    if (!job) throw new NotFoundException('ไม่พบงาน');
+    const to = venderCode ?? job.venderCode;
+    if (to === DISPATCH_VENDER_CODE) {
+      throw new BadRequestException('กรุณาเลือกผู้รับเหมาที่จะจ่ายงาน');
+    }
+    const moved = to !== job.venderCode;
+    if (moved && !(await this.venderService.exists(to))) {
+      throw new BadRequestException('ไม่พบบริษัทนี้');
+    }
+    return this.review(
+      id,
+      adminId,
+      JobStatusId.NEW,
+      null,
+      moved ? { from: job.venderCode, to } : undefined,
+    );
   }
 
   /** ตีกลับ → สถานะ "ตีกลับ" พร้อมเหตุผล */
@@ -1631,12 +1771,14 @@ export class JobService {
     adminId: string,
     to: JobStatusId,
     note: string | null,
+    vender?: { from: string; to: string },
   ) {
     return this.jobs.manager.transaction(async (em) => {
       const res = await em.update(
         Job,
         { id, statusId: JobStatusId.PENDING_REVIEW },
         {
+          ...(vender ? { venderCode: vender.to } : {}),
           statusId: to,
           reviewedBy: adminId,
           reviewedAt: () => 'SYSDATETIME()',
@@ -1662,6 +1804,9 @@ export class JobService {
         toStatusId: to,
         actorId: adminId,
         note,
+        changes: vender
+          ? JSON.stringify({ venderCode: vender } satisfies JobLogChanges)
+          : null,
       });
       return { id, statusId: to };
     });

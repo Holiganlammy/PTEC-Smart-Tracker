@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
-import { api, ApiError, type JobDetail, type SubJob } from "@/lib/api";
+import { api, ApiError, refOf, type JobDetail, type SubJob } from "@/lib/api";
 import { TONES } from "./job-list";
 import { PartsEditor } from "./parts-editor";
 import { isBlankPart, partProblem, toDraft, toPartInputs, type PartDraft } from "./parts-format";
@@ -161,7 +161,7 @@ function SubmitForm({ job }: { job: JobDetail }) {
       <section className="space-y-4 rounded-2xl border bg-card p-4 shadow-sm">
         <div className="rounded-lg border-l-4 border-brand bg-muted/60 px-3 py-2">
           <p className="text-xs text-muted-foreground">
-            {job.opsJobCode ? `${job.opsJobCode} · ` : ""}
+            {refOf(job) ? `${refOf(job)} · ` : ""}
             <span className="font-mono">[{job.jobCode}]</span>
             {job.branchName ? ` · ${job.branchName}` : ""}
           </p>

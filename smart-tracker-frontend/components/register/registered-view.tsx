@@ -10,7 +10,7 @@ import {
   XCircleIcon,
   XIcon,
 } from "lucide-react";
-import type { RegisteredMe } from "@/lib/api";
+import { RoleId, type RegisteredMe } from "@/lib/api";
 
 type ViewKey = "pending" | "approved" | "rejected" | "inactive";
 
@@ -76,6 +76,9 @@ export function RegisteredView({ me }: { me: RegisteredMe }) {
   const key = viewKey(me);
   const { title, description, Icon, tone, soft } = VIEW[key];
   const fullName = [me.firstName, me.lastName].filter(Boolean).join(" ");
+  const isBranch = me.roleId === RoleId.BRANCH;
+  const orgName = isBranch ? (me.branchName ?? me.branchCode) : (me.venderName ?? me.venderCode);
+  const orgCode = isBranch ? me.branchCode : me.venderCode;
 
   return (
     <div className="space-y-4 p-4">
@@ -116,10 +119,11 @@ export function RegisteredView({ me }: { me: RegisteredMe }) {
 
         <dl className="space-y-2 border-t pt-3 text-sm">
           <InfoRow icon={<BuildingIcon className="size-4" />}>
-            <span className="block">{me.venderName ?? me.venderCode ?? "-"}</span>
-            {me.venderCode && (
-              <span className="block font-mono text-xs text-muted-foreground">{me.venderCode}</span>
-            )}
+            <span className="block">
+              {isBranch && "สาขา "}
+              {orgName ?? "-"}
+            </span>
+            {orgCode && <span className="block font-mono text-xs text-muted-foreground">{orgCode}</span>}
           </InfoRow>
           <InfoRow icon={<PhoneIcon className="size-4" />}>{me.phoneNumber}</InfoRow>
           {me.email && (

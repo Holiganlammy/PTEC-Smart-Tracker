@@ -1,4 +1,5 @@
 import { JobStatusId } from '../model/job-status.model';
+import { DISPATCH_VENDER_CODE } from './dispatch-rules';
 import {
   buildCard,
   clean,
@@ -42,6 +43,10 @@ export interface NotifyJob {
   subTotal: number;
   subDone: number;
   photoCount: number;
+  /** งานจาก OPS (false = สร้างจากเว็บ: สาขาแจ้งเอง/แอดมินสร้าง) */
+  fromOps: boolean;
+  /** เลข Ref: งานจาก OPS = เลขงาน OPS, งานจากเว็บ = ตัวย่อ + เลขรัน (งานย่อยไม่มี) */
+  refCode: string | null;
 }
 
 /** เหตุการณ์ที่ทำให้ส่งการ์ด (มาจาก Jobs_Logs) */
@@ -79,6 +84,8 @@ export type JobCardKind = (typeof JOB_CARD_KINDS)[number];
 export interface NotifyUser {
   name: string;
   venderName: string | null;
+  /** มีเฉพาะผู้ใช้ role สาขา (แสดงแทนบริษัท) */
+  branchName?: string | null;
   phone: string | null;
   roleName: string | null;
   reason: string | null;
@@ -105,7 +112,8 @@ const contractor = (j: NotifyJob) =>
 
 function subtitle(j: NotifyJob): string {
   const p = clean(j.priorityName, 40);
-  return p ? `${j.jobCode} · ความเร่งด่วน: ${p}` : j.jobCode;
+  const code = j.refCode ? `${j.jobCode} · Ref ${j.refCode}` : j.jobCode;
+  return p ? `${code} · ความเร่งด่วน: ${p}` : code;
 }
 
 /** หัวข้องาน = บรรทัดแรกของรายละเอียด (อาการ/ขอบเขตงาน) */
@@ -221,22 +229,28 @@ function progressSpec(kind: keyof typeof PROGRESS): JobSpecFn {
 }
 
 const JOB_SPECS: Record<JobCardKind, JobSpecFn> = {
-  // แอดมิน: งานใหม่จาก OPS เข้าคิวตรวจ
+  // แอดมิน: งานใหม่ (จาก OPS หรือสาขาแจ้ง) เข้าคิวรอจ่าย
   ops_review: (j, _e, link) => ({
     tone: 'new',
-    badge: 'รอตรวจสอบ',
-    title: 'มีงานใหม่จาก OPS รอตรวจสอบ',
+    badge: 'รอจ่ายงาน',
+    title: j.fromOps ? 'มีงานใหม่จาก OPS รอจ่ายงาน' : 'สาขาแจ้งซ่อม รอจ่ายงาน',
     subtitle: subtitle(j),
     headline: headline(j),
     rows: [
-      { label: 'ผู้รับเหมา', value: j.venderName },
+      {
+        label: 'ผู้รับเหมา',
+        value:
+          j.venderCode === DISPATCH_VENDER_CODE
+            ? 'รอเลือกผู้รับเหมา'
+            : j.venderName,
+      },
       { label: 'ผู้แจ้ง', value: reporterText(j) },
       { label: 'สถานที่', value: placeText(j) },
       { label: 'ประเภท', value: jobTypeText(j) },
-      { label: 'คีย์โดย', value: j.keyedByName },
+      { label: 'คีย์โดย', value: j.fromOps ? j.keyedByName : null },
       { label: 'แจ้งเมื่อ', value: thaiDateTime(j.reportedAt) },
     ],
-    button: { label: 'ตรวจสอบงาน', uri: link('/admin/jobs') },
+    button: { label: 'ตรวจสอบและจ่ายงาน', uri: link('/admin/jobs') },
   }),
 
   // Figma ใบ 1 (น้ำเงิน): ทุกคนในบริษัท — ใช้ทั้งตอนแอดมินอนุมัติ / ย้ายงานมาให้ / จ่ายงานย่อย
@@ -484,6 +498,12 @@ export function buildJobCard(
 
 // ───────── การ์ดลงทะเบียน (ไม่มีแถบ 4 ขั้น) ─────────
 
+/** สังกัดของผู้ใช้: สาขา หรือ บริษัทผู้รับเหมา */
+const affiliation = (u: NotifyUser) =>
+  u.branchName
+    ? { label: 'สาขา', value: u.branchName }
+    : { label: 'บริษัท', value: u.venderName };
+
 const USER_SPECS: Record<
   UserCardKind,
   (u: NotifyUser, link: LinkFn) => Omit<CardSpec, 'altText'>
@@ -495,7 +515,7 @@ const USER_SPECS: Record<
     subtitle: 'รอแอดมิน PTEC ตรวจสอบ',
     rows: [
       { label: 'ชื่อ', value: u.name },
-      { label: 'บริษัท', value: u.venderName },
+      affiliation(u),
       { label: 'เบอร์โทร', value: u.phone },
     ],
     note: 'ระบบจะแจ้งผลการอนุมัติทาง LINE นี้',
@@ -507,7 +527,7 @@ const USER_SPECS: Record<
     title: 'มีผู้ลงทะเบียนใหม่รออนุมัติ',
     rows: [
       { label: 'ชื่อ', value: u.name },
-      { label: 'บริษัท', value: u.venderName },
+      affiliation(u),
       { label: 'เบอร์โทร', value: u.phone },
       { label: 'ลงทะเบียน', value: thaiDateTime(u.registeredAt) },
     ],
@@ -519,20 +539,19 @@ const USER_SPECS: Record<
     title: 'บัญชีของคุณพร้อมใช้งาน',
     rows: [
       { label: 'ชื่อ', value: u.name },
-      { label: 'บริษัท', value: u.venderName },
+      affiliation(u),
       { label: 'สิทธิ์', value: u.roleName },
     ],
-    note: 'งานของบริษัทจะแจ้งเตือนเข้ามาทาง LINE นี้',
+    note: u.branchName
+      ? 'เข้าใช้งานเพื่อแจ้งซ่อมและติดตามงานของสาขาได้เลย'
+      : 'งานของบริษัทจะแจ้งเตือนเข้ามาทาง LINE นี้',
     button: { label: 'เข้าใช้งาน', uri: link('/') },
   }),
   reg_rejected: (u, link) => ({
     tone: 'danger',
     badge: 'ไม่อนุมัติ',
     title: 'คำขอลงทะเบียนไม่ผ่าน',
-    rows: [
-      { label: 'ชื่อ', value: u.name },
-      { label: 'บริษัท', value: u.venderName },
-    ],
+    rows: [{ label: 'ชื่อ', value: u.name }, affiliation(u)],
     highlight: { label: 'เหตุผล', text: u.reason },
     note: 'สอบถามเพิ่มเติมได้ที่แอดมิน PTEC',
     button: { label: 'ดูรายละเอียด', uri: link('/') },

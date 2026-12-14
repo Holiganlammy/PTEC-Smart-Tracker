@@ -25,7 +25,7 @@ import {
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { api, ApiError, type JobDetail, type SubJob, type Vender } from "@/lib/api";
+import { api, ApiError, refOf, type JobDetail, type SubJob, type Vender } from "@/lib/api";
 import { TONES } from "./job-list";
 import { PhotoPicker } from "./photo-picker";
 import { SubJobHistoryDialog } from "./sub-job-history";
@@ -293,7 +293,7 @@ function AddSubJobForm({
         note: note.trim() || undefined,
         files,
       });
-      toast.success(`มอบหมายงานย่อยให้ ${target.venderName} แล้ว`, { description: job.opsJobCode ?? job.jobCode });
+      toast.success(`มอบหมายงานย่อยให้ ${target.venderName} แล้ว`, { description: refOf(job) ?? job.jobCode });
       onChanged(updated);
       onClose();
     } catch (e) {
@@ -313,7 +313,7 @@ function AddSubJobForm({
     <>
       <DialogHeader>
         <DialogDescription className="text-left text-xs">
-          {job.opsJobCode ?? job.jobCode} · มอบหมายงานย่อย
+          {refOf(job) ?? job.jobCode} · มอบหมายงานย่อย
         </DialogDescription>
         <DialogTitle className="text-left text-lg">เพิ่มผู้รับเหมาช่วง</DialogTitle>
       </DialogHeader>

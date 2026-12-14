@@ -1,6 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { PlusIcon } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api } from "@/lib/api";
 import { GateScreen, useAdminGate } from "./admin-gate";
@@ -9,7 +12,7 @@ import { RejectedJobs } from "./rejected-jobs";
 
 type Tab = "review" | "rejected";
 
-/** หน้าจัดการงานของแอดมิน: รอตรวจ (งานจาก OPS) และ รอจ่ายใหม่ (งานที่บริษัทปฏิเสธ) */
+/** หน้าจัดการงานของแอดมิน: รอจ่ายงาน (จาก OPS / สาขาแจ้ง) และ รอจ่ายใหม่ (งานที่บริษัทปฏิเสธ) */
 export function AdminJobs() {
   const gate = useAdminGate();
   const [tab, setTab] = useState<Tab>("review");
@@ -35,12 +38,21 @@ export function AdminJobs() {
   if (gate.name !== "ready") return <GateScreen gate={gate} />;
 
   const tabs: { value: Tab; label: string }[] = [
-    { value: "review", label: "รอตรวจ" },
+    { value: "review", label: "รอจ่ายงาน" },
     { value: "rejected", label: "รอจ่ายใหม่" },
   ];
 
   return (
     <div className="space-y-1 p-4 pb-0">
+      <Button
+        variant="outline"
+        className="mb-3 h-11 w-full gap-1.5 rounded-xl border-brand/40 text-brand hover:bg-brand/10 hover:text-brand"
+        nativeButton={false}
+        render={<Link href="/admin/jobs/new" />}
+      >
+        <PlusIcon className="size-4" />
+        สร้างงานแทนสาขา
+      </Button>
       <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)}>
         <TabsList className="grid h-auto group-data-horizontal/tabs:h-auto w-full grid-cols-2 rounded-2xl p-1">
           {tabs.map((t) => (

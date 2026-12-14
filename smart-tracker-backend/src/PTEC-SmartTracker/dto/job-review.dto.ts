@@ -56,6 +56,17 @@ export class UpdateJobDto {
   address?: string | null;
 }
 
+/** PATCH /jobs/:id/approve — จ่ายงานที่รอแอดมินตรวจ (venderCode = ผู้รับเหมาที่เลือก) */
+export class ApproveJobDto {
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() || undefined : value,
+  )
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  venderCode?: string;
+}
+
 /** PATCH /jobs/:id/return — ตีกลับงานที่รอแอดมินตรวจ */
 export class ReturnJobDto {
   /** เหตุผลที่ตีกลับ (แอดมินใช้แจ้งต่อ) */

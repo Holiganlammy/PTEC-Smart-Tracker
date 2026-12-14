@@ -7,10 +7,10 @@ export type Vender = { venderCode: string; venderName: string };
 export type UserStatus = "pending" | "approved" | "rejected" | "suspended";
 
 /** id ของ role (ตรงกับตาราง roles ใน backend) */
-export const RoleId = { CONTRACTOR: 1, HEAD: 2, SUB_CONTRACTOR: 3, ADMIN: 4 } as const;
+export const RoleId = { CONTRACTOR: 1, HEAD: 2, SUB_CONTRACTOR: 3, ADMIN: 4, BRANCH: 5 } as const;
 export type RoleId = (typeof RoleId)[keyof typeof RoleId];
 
-export type UserRole = "contractor" | "head" | "sub_contractor" | "admin"; // รหัสที่ /users ส่งมา (ใช้แสดงผลเท่านั้น)
+export type UserRole = "contractor" | "head" | "sub_contractor" | "admin" | "branch"; // รหัสที่ /users ส่งมา (ใช้แสดงผลเท่านั้น)
 
 /** ผู้ใช้ตามที่แอดมินเห็นในหน้าอนุมัติ */
 export type AdminUser = {
@@ -23,6 +23,9 @@ export type AdminUser = {
   linePictureUrl: string | null;
   venderCode: string | null;
   venderName: string | null;
+  /** มีค่าเฉพาะผู้ใช้ role สาขา */
+  branchCode: string | null;
+  branchName: string | null;
   roleId: RoleId;
   role: UserRole;
   roleName: string;
@@ -45,6 +48,7 @@ export type UpdateUserInput = {
   phoneNumber?: string;
   email?: string;
   venderCode?: string;
+  branchCode?: string;
   roleId?: RoleId;
 };
 
@@ -62,6 +66,8 @@ export type RegisteredMe = {
   email: string | null;
   venderCode: string | null;
   venderName: string | null;
+  branchCode: string | null;
+  branchName: string | null;
   createdAt: string;
   approvedAt: string | null;
   line: { displayName: string | null; pictureUrl: string | null };
@@ -74,7 +80,10 @@ export type RegisterInput = {
   fullName: string;
   phoneNumber: string;
   email?: string;
-  venderCode: string;
+  /** ไม่ส่ง = ผู้รับเหมา */
+  userType?: "contractor" | "branch";
+  venderCode?: string;
+  branchCode?: string;
 };
 
 export type JobGroup = "all" | "open" | "closed" | "rejected";
@@ -85,6 +94,8 @@ export type Job = {
   jobCode: string;
   /** เลขงานของ OPS (ถ้ามาจาก OPS) */
   opsJobCode: string | null;
+  /** เลข Ref ของงานที่สร้างจากเว็บ (null = งานจาก OPS) อยากแสดง Ref ใช้ refOf() */
+  refCode: string | null;
   venderCode: string;
   requestedAt: string;
   branchCode: string | null;
@@ -106,7 +117,13 @@ export type Job = {
   parentVenderName?: string | null;
   subJobCount?: number;
   reworking?: boolean;
+  /** เฉพาะรายการงานของผู้ใช้สาขา: ชื่อผู้รับเหมา (null = ยังไม่ได้เลือก) */
+  venderName?: string | null;
 };
+
+/** เลข Ref ของงาน: มาจาก OPS = เลขงาน OPS, สร้างจากเว็บ = ตัวย่อ + เลขรัน */
+export const refOf = (job: { opsJobCode: string | null; refCode: string | null }) =>
+  job.opsJobCode ?? job.refCode;
 
 /** จำนวนงานแต่ละกลุ่ม (ตามตัวกรองที่เลือกอยู่) */
 export type JobCounts = { all: number; open: number; closed: number; rejected: number };
@@ -147,6 +164,7 @@ export type JobHistoryItem = {
   id: string;
   jobCode: string;
   opsJobCode: string | null;
+  refCode: string | null;
   jobType: string | null;
   requestedAt: string;
   statusCode: string;
@@ -302,9 +320,14 @@ export type JobDetail = Job & {
   canAddSubJob: boolean;
   subJobOrigin: SubJobOrigin | null;
   rework: JobRework | null;
+  /** ชื่อผู้รับเหมา (null = ยังไม่ได้เลือก) */
+  venderName: string | null;
+  /** เหตุผลที่แอดมินตีกลับ (เฉพาะงานสถานะตีกลับ) */
+  returnReason: string | null;
 };
 
-export type ReviewJob = Job & { venderName: string | null };
+/** needsVender = งานจาก OPS หรือสาขาแจ้ง ที่ยังไม่มีผู้รับเหมาจริง แอดมินต้องเลือกก่อน */
+export type ReviewJob = Job & { venderName: string | null; needsVender: boolean };
 export type JobType = { jobTypeId: number; name: string };
 export type JobEditFields = {
   jobType: string;
@@ -327,6 +350,52 @@ export type RejectedJob = Job & {
   afterAccept: boolean;
 };
 export type RejectedJobList = { items: RejectedJob[]; total: number; page: number; pageSize: number };
+
+// ── สร้างงานซ่อมจากเว็บ (สาขาแจ้งเอง / แอดมินสร้างแทน) และจ่ายงาน ──
+/** ผู้รับเหมาที่จ่ายงานให้ได้ members = จำนวนผู้ใช้ที่จะเห็นงานและได้รับแจ้งเตือน */
+export type DispatchVender = Vender & { members: number };
+export type BranchOption = {
+  branchId: number;
+  code: string;
+  name: string;
+  /** ชื่อปั๊มของสาขาที่ชื่อเป็นเลข เช่น "เพียว-ระยอง" */
+  station: string | null;
+  district: string | null;
+  province: string | null;
+};
+export type CreateJobOptions = {
+  branches: BranchOption[];
+  /** เฉพาะประเภทงานซ่อม */
+  jobTypes: JobType[];
+};
+export type BranchInfo = { address: string | null; reporterName: string | null; reporterPhone: string | null };
+export type PriorityOption = { policyId: number; name: string; slaHours: number | null };
+/** ฟอร์มแจ้งซ่อมของผู้ใช้สาขา */
+export type BranchForm = { branch: BranchOption; info: BranchInfo; jobTypes: JobType[] };
+export type CreateBranchJobInput = {
+  /** ตัวย่อ 3 ตัวอักษรอังกฤษของเลข Ref (ระบบต่อเลขรันให้) */
+  refPrefix: string;
+  jobTypeId: number;
+  policyId?: number;
+  details: string;
+  brand?: string;
+  model?: string;
+  reporterName?: string;
+  reporterPhone?: string;
+  address?: string;
+  files?: File[];
+};
+export type CreateJobInput = CreateBranchJobInput & { branchId: number; venderCode: string };
+export type CreatedJob = { id: string; jobCode: string; refCode: string };
+
+function jobForm({ files, ...fields }: CreateBranchJobInput) {
+  const form = new FormData();
+  for (const [key, value] of Object.entries(fields)) {
+    if (value !== undefined && value !== "") form.append(key, String(value));
+  }
+  for (const f of files ?? []) form.append("files", f, f.name);
+  return form;
+}
 
 /** รวม endpoint ของ backend (ใช้ `http` จาก lib/http.ts) */
 export const api = {
@@ -412,13 +481,32 @@ export const api = {
   getReviewCount: () => http.get<{ pending: number }>("/jobs/review/count"),
   listJobTypes: () => http.get<JobType[]>("/jobs/types"),
   updateJob: (id: string, data: JobEditFields) => http.patch<{ id: string }>(`/jobs/${id}`, data),
-  approveJob: (id: string) => http.patch<{ id: string; statusId: number }>(`/jobs/${id}/approve`),
+  /** อนุมัติ = จ่ายงานให้บริษัท venderCode */
+  approveJob: (id: string, venderCode: string) =>
+    http.patch<{ id: string; statusId: number }>(`/jobs/${id}/approve`, { venderCode }),
   returnJob: (id: string, note: string) =>
     http.patch<{ id: string; statusId: number }>(`/jobs/${id}/return`, { note }),
   listRejectedJobs: (params: { q?: string; page?: number; pageSize?: number }) =>
     http.get<RejectedJobList>("/jobs/rejected", { params }),
   reassignJob: (id: string, input: { venderCode: string; note?: string }) =>
     http.patch<{ id: string; venderCode: string }>(`/jobs/${id}/reassign`, input),
+
+  // ── แอดมิน: จ่ายงาน / สร้างงานซ่อม ──
+  getDispatchVenders: () => http.get<DispatchVender[]>("/dispatch/venders"),
+  getCreateOptions: () => http.get<CreateJobOptions>("/dispatch/options"),
+  getBranchInfo: (branchId: number) => http.get<BranchInfo>(`/dispatch/branches/${branchId}`),
+  getPriorities: (jobTypeId: number) => http.get<PriorityOption[]>(`/dispatch/job-types/${jobTypeId}/priorities`),
+  createJob: (input: CreateJobInput) =>
+    http.post<CreatedJob>("/dispatch/jobs", jobForm(input), { timeoutMs: 90_000 }),
+
+  // ── ผู้ใช้สาขา ──
+  /** รายชื่อสาขา (หน้าลงทะเบียน/แก้ผู้ใช้) */
+  getBranches: () => http.get<BranchOption[]>("/branch/list"),
+  getBranchForm: () => http.get<BranchForm>("/branch/form"),
+  getBranchPriorities: (jobTypeId: number) =>
+    http.get<PriorityOption[]>(`/branch/job-types/${jobTypeId}/priorities`),
+  createBranchJob: (input: CreateBranchJobInput) =>
+    http.post<CreatedJob>("/branch/jobs", jobForm(input), { timeoutMs: 90_000 }),
 
   // ── แอดมิน (ต้องเป็น role admin) ──
   listUsers: (params?: { status?: UserStatus; q?: string; active?: boolean }) =>

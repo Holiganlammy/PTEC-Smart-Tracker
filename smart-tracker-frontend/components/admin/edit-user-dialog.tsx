@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Controller, useForm } from "react-hook-form";
+import { Controller, useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { toast } from "sonner";
@@ -27,25 +27,26 @@ import {
 } from "@/components/ui/select";
 import {
   api,
+  RoleId,
   type AdminRole,
   type AdminUser,
-  type RoleId,
+  type BranchOption,
   type UpdateUserInput,
   type Vender,
 } from "@/lib/api";
 import { VenderCombobox } from "@/components/register/vender-combobox";
+import { BranchCombobox } from "./branch-combobox";
 
 const PHONE_PATTERN = /^0\d{8,9}$/; // ตรงกับ backend
 
+// บริษัท/สาขาบังคับตาม role จึงตรวจตอนกดบันทึก
 const editSchema = z.object({
   firstName: z.string().trim().min(1, "กรุณากรอกชื่อ").max(100, "ไม่เกิน 100 ตัวอักษร"),
   lastName: z.string().trim().max(100, "ไม่เกิน 100 ตัวอักษร"),
   phone: z.string().regex(PHONE_PATTERN, "เบอร์โทรต้องเป็นตัวเลข 9-10 หลัก ขึ้นต้นด้วย 0"),
   email: z.union([z.literal(""), z.email("รูปแบบอีเมลไม่ถูกต้อง")]),
-  vender: z
-    .object({ venderCode: z.string(), venderName: z.string() })
-    .nullable()
-    .refine((v) => v !== null, "กรุณาเลือกบริษัทผู้รับเหมา"),
+  vender: z.object({ venderCode: z.string(), venderName: z.string() }).nullable(),
+  branchCode: z.string(),
   roleId: z.number(),
 });
 
@@ -69,6 +70,7 @@ function toDefaults(user: AdminUser): EditValues {
     vender: user.venderCode
       ? { venderCode: user.venderCode, venderName: user.venderName ?? user.venderCode }
       : null,
+    branchCode: user.branchCode ?? "",
     roleId: user.roleId,
   };
 }
@@ -77,6 +79,7 @@ function toDefaults(user: AdminUser): EditValues {
 export function EditUserDialog({ user, isSelf, onClose, onSaved }: Props) {
   const [venders, setVenders] = useState<Vender[]>([]);
   const [roles, setRoles] = useState<AdminRole[]>([]);
+  const [branches, setBranches] = useState<BranchOption[]>([]);
 
   const form = useForm<EditValues, unknown, EditValues>({
     resolver: zodResolver(editSchema),
@@ -103,13 +106,38 @@ export function EditUserDialog({ user, isSelf, onClose, onSaved }: Props) {
       );
   }, [user, venders.length, roles.length]);
 
+  const roleId = useWatch({ control: form.control, name: "roleId" });
+  const isBranch = roleId === RoleId.BRANCH;
+
+  // รายชื่อสาขาโหลดเมื่อต้องใช้ (role สาขา)
+  useEffect(() => {
+    if (!user || !isBranch || branches.length > 0) return;
+    api
+      .getBranches()
+      .then(setBranches)
+      .catch((e) =>
+        toast.error("โหลดรายชื่อสาขาไม่สำเร็จ", {
+          description: e instanceof Error ? e.message : undefined,
+        }),
+      );
+  }, [user, isBranch, branches.length]);
+
   // ยังโหลดรายการไม่เสร็จ แสดงสิทธิ์ปัจจุบันไว้ก่อน
   const roleItems = (roles.length > 0 ? roles : user ? [{ id: user.roleId, nameTh: user.roleName }] : []).map(
     (r) => ({ value: r.id, label: r.nameTh }),
   );
 
   async function submit(values: EditValues) {
-    if (!user || !values.vender) return;
+    if (!user) return;
+    const toBranch = values.roleId === RoleId.BRANCH;
+    if (toBranch && !values.branchCode) {
+      form.setError("branchCode", { message: "กรุณาเลือกสาขา" });
+      return;
+    }
+    if (!toBranch && !values.vender && values.roleId !== RoleId.ADMIN) {
+      form.setError("vender", { message: "กรุณาเลือกบริษัทผู้รับเหมา" });
+      return;
+    }
 
     // ส่งเฉพาะช่องที่เปลี่ยน
     const changes: UpdateUserInput = {};
@@ -117,7 +145,11 @@ export function EditUserDialog({ user, isSelf, onClose, onSaved }: Props) {
     if (values.lastName.trim() !== (user.lastName ?? "")) changes.lastName = values.lastName.trim();
     if (values.phone !== user.phoneNumber) changes.phoneNumber = values.phone;
     if (values.email !== (user.email ?? "")) changes.email = values.email;
-    if (values.vender.venderCode !== user.venderCode) changes.venderCode = values.vender.venderCode;
+    if (toBranch) {
+      if (values.branchCode !== (user.branchCode ?? "")) changes.branchCode = values.branchCode;
+    } else if (values.vender && values.vender.venderCode !== user.venderCode) {
+      changes.venderCode = values.vender.venderCode;
+    }
     if (values.roleId !== user.roleId) changes.roleId = values.roleId as RoleId;
 
     if (Object.keys(changes).length === 0) {
@@ -210,23 +242,46 @@ export function EditUserDialog({ user, isSelf, onClose, onSaved }: Props) {
             )}
           />
 
-          <Controller
-            name="vender"
-            control={form.control}
-            render={({ field, fieldState }) => (
-              <Field data-invalid={fieldState.invalid}>
-                <FieldLabel>บริษัทผู้รับเหมา</FieldLabel>
-                <VenderCombobox
-                  key={user?.id}
-                  venders={venders}
-                  value={field.value}
-                  onChange={field.onChange}
-                  invalid={fieldState.invalid}
-                />
-                {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
-              </Field>
-            )}
-          />
+          {isBranch ? (
+            <Controller
+              key="branch"
+              name="branchCode"
+              control={form.control}
+              render={({ field, fieldState }) => (
+                <Field data-invalid={fieldState.invalid}>
+                  <FieldLabel htmlFor="edit-branch">สาขา</FieldLabel>
+                  <BranchCombobox
+                    key={user?.id}
+                    id="edit-branch"
+                    branches={branches}
+                    value={branches.find((b) => b.code === field.value)?.branchId ?? null}
+                    onChange={(id) => field.onChange(branches.find((b) => b.branchId === id)?.code ?? "")}
+                    invalid={fieldState.invalid}
+                  />
+                  {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
+                </Field>
+              )}
+            />
+          ) : (
+            <Controller
+              key="vender"
+              name="vender"
+              control={form.control}
+              render={({ field, fieldState }) => (
+                <Field data-invalid={fieldState.invalid}>
+                  <FieldLabel>บริษัทผู้รับเหมา</FieldLabel>
+                  <VenderCombobox
+                    key={user?.id}
+                    venders={venders}
+                    value={field.value}
+                    onChange={field.onChange}
+                    invalid={fieldState.invalid}
+                  />
+                  {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
+                </Field>
+              )}
+            />
+          )}
 
           <Controller
             name="roleId"

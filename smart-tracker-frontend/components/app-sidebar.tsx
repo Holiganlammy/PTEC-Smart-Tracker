@@ -8,6 +8,7 @@ import {
   BookOpenIcon,
   ClipboardCheckIcon,
   ClipboardListIcon,
+  FilePlusIcon,
   HomeIcon,
   MapPinIcon,
   ShieldCheckIcon,
@@ -49,8 +50,17 @@ const MAIN_MENU: NavItem[] = [
   { label: "คู่มือการใช้งาน", href: "/guide", Icon: BookOpenIcon, ready: false },
 ];
 
+/** เมนูของผู้ใช้สาขา (แทนเมนูหลักของผู้รับเหมา) */
+const BRANCH_MENU: NavItem[] = [
+  { label: "หน้าหลัก", href: "/", Icon: HomeIcon, ready: true },
+  { label: "แจ้งซ่อม", href: "/jobs/new", Icon: FilePlusIcon, ready: true },
+  { label: "งานของสาขา", href: "/jobs", Icon: ClipboardListIcon, ready: true },
+  { label: "คู่มือการใช้งาน", href: "/guide", Icon: BookOpenIcon, ready: false },
+];
+
 const ADMIN_MENU: NavItem[] = [
   { label: "จัดการงาน", href: "/admin/jobs", Icon: ClipboardCheckIcon, ready: true },
+  { label: "สร้างงานแทนสาขา", href: "/admin/jobs/new", Icon: FilePlusIcon, ready: true },
   { label: "อนุมัติผู้ใช้", href: "/admin/users", Icon: UserCheckIcon, ready: true },
   { label: "จัดการผู้ใช้", href: "/admin/users/manage", Icon: UsersIcon, ready: true },
 ];
@@ -71,7 +81,11 @@ export function AppSidebar() {
   }, [openMobile, me]);
 
   const isAdmin = me?.roleId === RoleId.ADMIN && me.status === "approved" && me.active;
+  const isBranch = me?.roleId === RoleId.BRANCH;
   const fullName = me ? [me.firstName, me.lastName].filter(Boolean).join(" ") : "";
+  const orgName = isBranch
+    ? (me?.branchName ?? me?.branchCode)
+    : (me?.venderName ?? me?.venderCode);
 
   return (
     <Sidebar>
@@ -104,7 +118,7 @@ export function AppSidebar() {
               </Avatar>
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-medium">{fullName}</p>
-                <p className="truncate text-xs text-white/60">{me.venderName ?? me.venderCode ?? "-"}</p>
+                <p className="truncate text-xs text-white/60">{orgName ?? "-"}</p>
               </div>
               <Badge variant="secondary" className="shrink-0">
                 {me.roleName}
@@ -117,7 +131,12 @@ export function AppSidebar() {
       </SidebarHeader>
 
       <SidebarContent className="px-2 py-2">
-        <NavGroup label="เมนูหลัก" items={MAIN_MENU} pathname={pathname} onNavigate={() => setOpenMobile(false)} />
+        <NavGroup
+          label="เมนูหลัก"
+          items={isBranch ? BRANCH_MENU : MAIN_MENU}
+          pathname={pathname}
+          onNavigate={() => setOpenMobile(false)}
+        />
         {isAdmin && (
           <NavGroup
             label="ผู้ดูแลระบบ"

@@ -58,6 +58,13 @@ export class UpdateUserDto {
   @MaxLength(100)
   venderCode?: string;
 
+  /** ใช้กับผู้ใช้ role สาขา */
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(20)
+  branchCode?: string;
+
   @IsOptional()
   @IsInt()
   @IsIn(Object.values(RoleId).filter((v): v is number => typeof v === 'number'))

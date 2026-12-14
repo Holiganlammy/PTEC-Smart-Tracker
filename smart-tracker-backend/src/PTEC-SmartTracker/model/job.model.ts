@@ -64,6 +64,10 @@ export class Job {
   @Column({ name: 'ops_job_detail_id', type: 'bigint', nullable: true })
   opsJobDetailId!: string | null;
 
+  /** เลข Ref ของงานที่สร้างจากเว็บ (ตัวย่อ 3 ตัว + เลขรัน) งานจาก OPS ใช้ opsJobCode เป็น Ref */
+  @Column({ name: 'ref_code', type: 'varchar', length: 30, nullable: true })
+  refCode!: string | null;
+
   /** แอดมินที่ตรวจงาน (อนุมัติ/ตีกลับ) */
   @Column({ name: 'reviewed_by', type: 'bigint', nullable: true })
   reviewedBy!: string | null;

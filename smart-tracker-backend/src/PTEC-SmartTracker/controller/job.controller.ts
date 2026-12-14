@@ -21,7 +21,11 @@ import { JwtAuthGuard } from '../guard/jwt-auth.guard';
 import { Roles, RolesGuard } from '../guard/roles.guard';
 import { AssignJobDto } from '../dto/job-assign.dto';
 import { ReassignJobDto } from '../dto/job-reassign.dto';
-import { ReturnJobDto, UpdateJobDto } from '../dto/job-review.dto';
+import {
+  ApproveJobDto,
+  ReturnJobDto,
+  UpdateJobDto,
+} from '../dto/job-review.dto';
 import { ListJobsQuery } from '../dto/job-query.dto';
 import { ChangeJobStatusDto } from '../dto/job-status.dto';
 import { CreateSubJobDto, InspectSubJobDto } from '../dto/job-sub.dto';
@@ -37,6 +41,15 @@ import { JobService } from '../service/job.service';
 import { JobSubService } from '../service/job-sub.service';
 import type { AuthedRequest } from '../type/auth.type';
 
+/** ดูรายการ/รายละเอียดงานได้ — ผู้ใช้สาขาดูได้อย่างเดียว (endpoint อื่นใช้สิทธิ์ของ class ที่ไม่มีสาขา) */
+const JOB_VIEWERS = [
+  RoleId.CONTRACTOR,
+  RoleId.HEAD,
+  RoleId.SUB_CONTRACTOR,
+  RoleId.ADMIN,
+  RoleId.BRANCH,
+];
+
 /** endpoint ทั้งหมดที่เกี่ยวกับงาน — /jobs/... */
 @Controller('jobs')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -47,13 +60,15 @@ export class JobController {
     private readonly jobSubService: JobSubService,
   ) {}
 
-  /** GET /jobs — งานของบริษัทผู้รับเหมาที่ผู้ใช้สังกัด */
+  /** GET /jobs — งานของบริษัทผู้รับเหมาที่ผู้ใช้สังกัด (ผู้ใช้สาขา: งานของสาขา) */
+  @Roles(...JOB_VIEWERS)
   @Get()
   list(@Req() req: AuthedRequest, @Query() query: ListJobsQuery) {
     return this.jobService.listForUser(req.currentUser!, query);
   }
 
   /** GET /jobs/filters → { statuses, branches } ตัวเลือกของตัวกรอง */
+  @Roles(...JOB_VIEWERS)
   @Get('filters')
   filters(@Req() req: AuthedRequest, @Query('venderCode') venderCode?: string) {
     return this.jobService.getFilterOptions(req.currentUser!, venderCode);
@@ -252,11 +267,19 @@ export class JobController {
     return this.jobService.updateDetails(String(id), req.currentUser!.id, dto);
   }
 
-  /** PATCH /jobs/:id/approve — อนุมัติ → ส่งให้ผู้รับเหมา */
+  /** PATCH /jobs/:id/approve  { venderCode? } — จ่ายงานให้ผู้รับเหมา */
   @Roles(RoleId.ADMIN)
   @Patch(':id/approve')
-  approve(@Param('id', ParseIntPipe) id: number, @Req() req: AuthedRequest) {
-    return this.jobService.approve(String(id), req.currentUser!.id);
+  approve(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: ApproveJobDto,
+    @Req() req: AuthedRequest,
+  ) {
+    return this.jobService.approve(
+      String(id),
+      req.currentUser!.id,
+      dto.venderCode,
+    );
   }
 
   /** PATCH /jobs/:id/return  { note } — ตีกลับ */
@@ -281,6 +304,7 @@ export class JobController {
   }
 
   /** GET /jobs/:id — รายละเอียดงาน (ต้องประกาศท้ายสุด ไม่ให้ชนกับ /jobs/review, /jobs/types ฯลฯ) */
+  @Roles(...JOB_VIEWERS)
   @Get(':id')
   detail(@Param('id', ParseIntPipe) id: number, @Req() req: AuthedRequest) {
     return this.jobService.getDetail(req.currentUser!, String(id));

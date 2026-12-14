@@ -11,7 +11,9 @@ import { AddUserDto } from '../dto/add-user.dto';
 import { ListUsersQuery, UpdateUserDto } from '../dto/admin-user.dto';
 import { Role, RoleId } from '../model/role.model';
 import { User } from '../model/user.model';
+import { UserBranch } from '../model/user-branch.model';
 import type { SubContractorItem } from '../type/user.type';
+import { BranchService } from './branch.service';
 import { LineAuthService } from './line-auth.service';
 import { LineNotifyService } from './line-notify.service';
 import { VenderService } from './vender.service';
@@ -25,6 +27,7 @@ export class UserService {
     private readonly lineAuth: LineAuthService,
     private readonly venderService: VenderService,
     private readonly notify: LineNotifyService,
+    private readonly branchService: BranchService,
   ) {}
 
   /** ลงทะเบียนผู้ใช้ใหม่ (สถานะ "รอ OPS ตรวจสอบ") */
@@ -42,31 +45,70 @@ export class UserService {
       });
     }
 
-    if (!(await this.venderService.exists(dto.venderCode))) {
+    const isBranch = dto.userType === 'branch';
+    if (isBranch) {
+      await this.assertBranchUsable(dto.branchCode!);
+    } else if (!(await this.venderService.exists(dto.venderCode!))) {
       throw new BadRequestException('ไม่พบบริษัทผู้รับเหมานี้');
     }
 
     const [firstName, ...rest] = dto.fullName.trim().split(/\s+/);
     const lastName = rest.join(' ') || null;
 
-    const user = await this.users.save(
-      this.users.create({
-        lineUserId: profile.userId,
-        lineDisplayName: profile.displayName,
-        linePictureUrl: profile.pictureUrl,
-        firstName,
-        lastName,
-        phoneNumber: dto.phoneNumber,
-        email: dto.email ?? null,
-        venderCode: dto.venderCode,
-        roleId: RoleId.CONTRACTOR,
-        status: 'pending',
-      }),
-    );
+    const user = await this.users.manager.transaction(async (em) => {
+      const saved = await em.save(
+        this.users.create({
+          lineUserId: profile.userId,
+          lineDisplayName: profile.displayName,
+          linePictureUrl: profile.pictureUrl,
+          firstName,
+          lastName,
+          phoneNumber: dto.phoneNumber,
+          email: dto.email ?? null,
+          venderCode: isBranch ? null : dto.venderCode,
+          roleId: isBranch ? RoleId.BRANCH : RoleId.CONTRACTOR,
+          status: 'pending',
+        }),
+      );
+      if (isBranch) {
+        await em.insert(UserBranch, {
+          userId: saved.id,
+          branchCode: dto.branchCode!,
+        });
+      }
+      return saved;
+    });
 
     // LINE: ผู้สมัคร "ส่งคำขอแล้ว" + แอดมิน "มีผู้ลงทะเบียนใหม่" (ล้มเหลวไม่ขวางการลงทะเบียน)
     await this.notify.notifyRegistration('submitted', user.id);
     return { id: user.id, status: user.status };
+  }
+
+  /** สาขาต้องมีจริงใน OPS และระบบต้องเปิดสิทธิ์ "สาขา" แล้ว (docs/sql/22) */
+  private async assertBranchUsable(branchCode: string): Promise<void> {
+    if (!(await this.roles.existsBy({ id: RoleId.BRANCH, active: true }))) {
+      throw new BadRequestException('ระบบยังไม่เปิดให้สาขาใช้งาน');
+    }
+    if (!(await this.branchService.canAssign(branchCode))) {
+      throw new BadRequestException('ไม่พบสาขานี้');
+    }
+  }
+
+  /** รหัส + ชื่อสาขาของผู้ใช้ role สาขา (คนอื่นไม่มีใน Map) */
+  private async branchesOf(
+    users: User[],
+  ): Promise<Map<string, { branchCode: string; branchName: string | null }>> {
+    const ids = users
+      .filter((u) => Number(u.roleId) === Number(RoleId.BRANCH))
+      .map((u) => u.id);
+    const codes = await this.branchService.codesOfUsers(ids);
+    const names = await this.branchService.names([...codes.values()]);
+    return new Map(
+      [...codes].map(([id, branchCode]) => [
+        id,
+        { branchCode, branchName: names.get(branchCode) ?? null },
+      ]),
+    );
   }
 
   /** ข้อมูลของผู้ใช้ที่ล็อกอินอยู่ (user = null แปลว่ายังไม่ได้ลงทะเบียน) */
@@ -79,6 +121,7 @@ export class UserService {
     };
 
     const names = await this.venderService.getNames([user.venderCode ?? '']);
+    const branch = (await this.branchesOf([user])).get(String(user.id));
 
     return {
       registered: true,
@@ -94,6 +137,8 @@ export class UserService {
       email: user.email,
       venderCode: user.venderCode,
       venderName: user.venderCode ? (names.get(user.venderCode) ?? null) : null,
+      branchCode: branch?.branchCode ?? null,
+      branchName: branch?.branchName ?? null,
       createdAt: user.createdAt,
       approvedAt: user.approvedAt,
       line,
@@ -130,8 +175,11 @@ export class UserService {
     const names = await this.venderService.getNames(
       users.map((u) => u.venderCode ?? ''),
     );
+    const branches = await this.branchesOf(users);
 
     return users.map((u) => ({
+      branchCode: branches.get(String(u.id))?.branchCode ?? null,
+      branchName: branches.get(String(u.id))?.branchName ?? null,
       id: u.id,
       firstName: u.firstName,
       lastName: u.lastName,
@@ -239,20 +287,58 @@ export class UserService {
       throw new BadRequestException('ไม่พบสิทธิ์นี้');
     }
 
-    await this.users.update(
-      { id: user.id },
-      {
-        ...(dto.firstName !== undefined && { firstName: dto.firstName.trim() }),
-        ...(dto.lastName !== undefined && {
-          lastName: dto.lastName.trim() || null,
-        }),
-        ...(dto.phoneNumber !== undefined && { phoneNumber: dto.phoneNumber }),
-        ...(dto.email !== undefined && { email: dto.email.trim() || null }),
-        ...(dto.venderCode !== undefined && { venderCode: dto.venderCode }),
-        ...(dto.roleId !== undefined && { roleId: dto.roleId }),
-        updatedAt: wallClock(),
-      },
-    );
+    // สาขากับบริษัทผู้รับเหมาใช้อย่างใดอย่างหนึ่งตาม role
+    const wasBranch = Number(user.roleId) === Number(RoleId.BRANCH);
+    const isBranch =
+      Number(dto.roleId ?? user.roleId) === Number(RoleId.BRANCH);
+    let branchCode: string | undefined;
+    if (isBranch) {
+      branchCode = dto.branchCode;
+      const current = wasBranch
+        ? await this.branchService.codeOfUser(user.id)
+        : null;
+      if (!branchCode && !current) {
+        throw new BadRequestException('กรุณาเลือกสาขา');
+      }
+      if (branchCode && branchCode !== current) {
+        await this.assertBranchUsable(branchCode);
+      }
+    } else if (
+      wasBranch &&
+      !dto.venderCode &&
+      Number(dto.roleId) !== Number(RoleId.ADMIN)
+    ) {
+      throw new BadRequestException('กรุณาเลือกบริษัทผู้รับเหมา');
+    }
+
+    await this.users.manager.transaction(async (em) => {
+      await em.update(
+        User,
+        { id: user.id },
+        {
+          ...(dto.firstName !== undefined && {
+            firstName: dto.firstName.trim(),
+          }),
+          ...(dto.lastName !== undefined && {
+            lastName: dto.lastName.trim() || null,
+          }),
+          ...(dto.phoneNumber !== undefined && {
+            phoneNumber: dto.phoneNumber,
+          }),
+          ...(dto.email !== undefined && { email: dto.email.trim() || null }),
+          ...(dto.venderCode !== undefined && { venderCode: dto.venderCode }),
+          ...(isBranch && { venderCode: null }),
+          ...(dto.roleId !== undefined && { roleId: dto.roleId }),
+          updatedAt: wallClock(),
+        },
+      );
+      if (isBranch && branchCode) {
+        await em.delete(UserBranch, { userId: user.id });
+        await em.insert(UserBranch, { userId: user.id, branchCode });
+      } else if (!isBranch && wasBranch) {
+        await em.delete(UserBranch, { userId: user.id });
+      }
+    });
     return { id: user.id };
   }
 

@@ -9,7 +9,9 @@ import { MessageCircleIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { ApiError, api, type RegisteredMe, type Vender } from "@/lib/api";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { BranchCombobox } from "@/components/admin/branch-combobox";
+import { ApiError, api, type BranchOption, type RegisteredMe, type Vender } from "@/lib/api";
 import { DebugTracePanel } from "@/components/debug-trace-panel";
 import {
   MAX_LOADS_PER_WINDOW,
@@ -31,27 +33,40 @@ type Stage =
 
 const PHONE_PATTERN = /^0\d{8,9}$/; // ตรงกับ backend (AddUserDto)
 
-const registerSchema = z.object({
+const venderValue = z.object({ venderCode: z.string(), venderName: z.string() }).nullable();
+
+const baseSchema = z.object({
   fullName: z.string().trim().min(1, "กรุณากรอกชื่อ-นามสกุล"),
   phone: z.string().regex(PHONE_PATTERN, "เบอร์โทรต้องเป็นตัวเลข 9-10 หลัก ขึ้นต้นด้วย 0"),
   email: z.union([z.literal(""), z.email("รูปแบบอีเมลไม่ถูกต้อง")]),
-  vender: z
-    .object({ venderCode: z.string(), venderName: z.string() })
-    .nullable()
-    .refine((v) => v !== null, "กรุณาเลือกบริษัทผู้รับเหมา"),
+  userType: z.enum(["contractor", "branch"]),
+  vender: venderValue,
+  branchId: z.number().nullable(),
 });
 
-type RegisterType = z.input<typeof registerSchema>;
+// ช่องที่บังคับขึ้นกับประเภทผู้สมัคร
+const SCHEMAS = {
+  contractor: baseSchema.extend({
+    vender: venderValue.refine((v) => v !== null, "กรุณาเลือกบริษัทผู้รับเหมา"),
+  }),
+  branch: baseSchema.extend({
+    branchId: z.number().nullable().refine((v) => v !== null, "กรุณาเลือกสาขา"),
+  }),
+};
+
+type RegisterType = z.input<typeof baseSchema>;
 
 export default function RegisterForm() {
   const [stage, setStage] = useState<Stage>({ name: "loading" });
   const [session, setSession] = useState<LineSession | null>(null);
   const [venders, setVenders] = useState<Vender[]>([]);
+  const [branches, setBranches] = useState<BranchOption[]>([]);
+  const [userType, setUserType] = useState<RegisterType["userType"]>("contractor");
   const [submitting, setSubmitting] = useState(false);
 
   const form = useForm<RegisterType, unknown, RegisterType>({
-    resolver: zodResolver(registerSchema),
-    defaultValues: { fullName: "", phone: "", email: "", vender: null },
+    resolver: zodResolver(SCHEMAS[userType]),
+    defaultValues: { fullName: "", phone: "", email: "", userType: "contractor", vender: null, branchId: null },
   });
 
   useEffect(() => {
@@ -83,7 +98,12 @@ export default function RegisterForm() {
           return;
         }
 
-        setVenders(await api.getVenders());
+        const [venderList, branchList] = await Promise.all([
+          api.getVenders(),
+          api.getBranches().catch(() => []), // โหลดสาขาไม่ได้ ผู้รับเหมายังสมัครได้
+        ]);
+        setVenders(venderList);
+        setBranches(branchList);
         if (!cancelled) setStage({ name: "form" });
       } catch (e) {
         if (!cancelled) {
@@ -106,8 +126,19 @@ export default function RegisterForm() {
     if (me.registered) setStage({ name: "registered", me });
   };
 
+  function changeUserType(next: RegisterType["userType"]) {
+    setUserType(next);
+    form.setValue("userType", next);
+    form.clearErrors(["vender", "branchId"]);
+  }
+
   const onSubmit = async (values: RegisterType) => {
-    if (!session || !values.vender) return;
+    const branch = branches.find((b) => b.branchId === values.branchId);
+    const target =
+      values.userType === "branch"
+        ? branch && { userType: "branch" as const, branchCode: branch.code }
+        : values.vender && { userType: "contractor" as const, venderCode: values.vender.venderCode };
+    if (!session || !target) return;
 
     setSubmitting(true);
     try {
@@ -119,7 +150,7 @@ export default function RegisterForm() {
         fullName: values.fullName,
         phoneNumber: values.phone,
         email: values.email.trim() || undefined,
-        venderCode: values.vender.venderCode,
+        ...target,
       });
       toast.success("ลงทะเบียนสำเร็จ", { description: "รอผู้ดูแลตรวจสอบและอนุมัติ" });
       await showRegistered();
@@ -167,7 +198,7 @@ export default function RegisterForm() {
   return (
     <div className="space-y-4 p-4">
       <div className="px-1 pt-2">
-        <h2 className="font-heading text-xl font-medium">ลงทะเบียนผู้รับเหมา</h2>
+        <h2 className="font-heading text-xl font-medium">ลงทะเบียนใช้งาน</h2>
         <p className="text-sm text-muted-foreground">
           กรอกข้อมูลให้ครบก่อนเริ่มใช้งานระบบแจ้งซ่อม
         </p>
@@ -185,6 +216,20 @@ export default function RegisterForm() {
               <p className="text-[11px] leading-tight">เชื่อมต่อ LINE แล้ว</p>
               <p className="truncate font-medium">{session?.displayName}</p>
             </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <p className="text-sm leading-none font-medium">คุณเป็น</p>
+            <Tabs value={userType} onValueChange={(v) => changeUserType(v as RegisterType["userType"])}>
+              <TabsList className="grid h-auto group-data-horizontal/tabs:h-auto w-full grid-cols-2 rounded-2xl p-1">
+                <TabsTrigger value="contractor" className="h-auto rounded-xl py-2.5 text-sm">
+                  ผู้รับเหมา
+                </TabsTrigger>
+                <TabsTrigger value="branch" className="h-auto rounded-xl py-2.5 text-sm">
+                  พนักงานสาขา
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
           </div>
 
           <Controller
@@ -248,22 +293,44 @@ export default function RegisterForm() {
             )}
           />
 
-          <Controller
-            name="vender"
-            control={form.control}
-            render={({ field, fieldState }) => (
-              <Field data-invalid={fieldState.invalid}>
-                <FieldLabel>เลือกบริษัทผู้รับเหมา</FieldLabel>
-                <VenderCombobox
-                  venders={venders}
-                  value={field.value}
-                  onChange={field.onChange}
-                  invalid={fieldState.invalid}
-                />
-                {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
-              </Field>
-            )}
-          />
+          {userType === "contractor" ? (
+            <Controller
+              key="vender"
+              name="vender"
+              control={form.control}
+              render={({ field, fieldState }) => (
+                <Field data-invalid={fieldState.invalid}>
+                  <FieldLabel>เลือกบริษัทผู้รับเหมา</FieldLabel>
+                  <VenderCombobox
+                    venders={venders}
+                    value={field.value}
+                    onChange={field.onChange}
+                    invalid={fieldState.invalid}
+                  />
+                  {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
+                </Field>
+              )}
+            />
+          ) : (
+            <Controller
+              key="branch"
+              name="branchId"
+              control={form.control}
+              render={({ field, fieldState }) => (
+                <Field data-invalid={fieldState.invalid}>
+                  <FieldLabel htmlFor="register-branch">เลือกสาขาของคุณ</FieldLabel>
+                  <BranchCombobox
+                    id="register-branch"
+                    branches={branches}
+                    value={field.value}
+                    onChange={field.onChange}
+                    invalid={fieldState.invalid}
+                  />
+                  {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
+                </Field>
+              )}
+            />
+          )}
 
 
           <Button type="submit" size="lg" className="h-12 w-full rounded-xl" disabled={submitting}>
@@ -272,7 +339,7 @@ export default function RegisterForm() {
         </form>
       )}
 
-      <BenefitsCard />
+      <BenefitsCard branch={userType === "branch"} />
     </div>
   );
 }

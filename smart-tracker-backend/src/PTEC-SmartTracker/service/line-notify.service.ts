@@ -27,6 +27,7 @@ import {
   type NotifyJob,
   type NotifyUser,
 } from './line-notify-cards';
+import { BranchService, branchDisplayName } from './branch.service';
 import { LineMessagingService } from './line-messaging.service';
 import { VenderService } from './vender.service';
 
@@ -119,6 +120,7 @@ export class LineNotifyService implements OnModuleInit, OnModuleDestroy {
     private readonly config: ConfigService,
     private readonly line: LineMessagingService,
     private readonly venderService: VenderService,
+    private readonly branchService: BranchService,
   ) {}
 
   // ───────── วงรอบทำงานเบื้องหลัง ─────────
@@ -489,6 +491,8 @@ export class LineNotifyService implements OnModuleInit, OnModuleDestroy {
       `SELECT
          j.id, j.job_code AS jobCode, j.vender_code AS venderCode, j.status_id AS statusId,
          j.parent_job_id AS parentJobId, p.job_code AS parentCode, p.vender_code AS parentVenderCode,
+         CASE WHEN j.ops_job_code IS NULL THEN 0 ELSE 1 END AS fromOps,
+         COALESCE(j.ops_job_code, j.ref_code) AS refCode,
          j.branch_name AS branchName, j.address, j.job_type AS jobType, j.brand, j.model, j.details,
          j.reporter_name AS reporterName, j.priority_name AS priorityName, j.sla_hours AS slaHours,
          j.keyed_by_name AS keyedByName, j.assigned_to AS assignedTo, j.repair_details AS repairDetails,
@@ -530,6 +534,7 @@ export class LineNotifyService implements OnModuleInit, OnModuleDestroy {
       subTotal: Number(row.subTotal),
       subDone: Number(row.subDone),
       photoCount: Number(row.photoCount),
+      fromOps: Boolean(Number(row.fromOps)),
       // อ่านผ่าน driver แบบเดียวกับหน้าแอป (useUTC: true → ตัวเลข ISO ตรงกับเวลาที่เก็บ)
       repairedAt: row.repairedAtRaw
         ? new Date(row.repairedAtRaw)
@@ -585,6 +590,7 @@ export class LineNotifyService implements OnModuleInit, OnModuleDestroy {
         name: string;
         phone: string | null;
         venderCode: string | null;
+        roleId: number;
         reason: string | null;
         roleName: string | null;
         registeredAt: string | null;
@@ -592,7 +598,8 @@ export class LineNotifyService implements OnModuleInit, OnModuleDestroy {
     >(
       `SELECT u.id, u.line_user_id AS lineUserId,
               LTRIM(RTRIM(CONCAT(u.first_name, ' ', u.last_name))) AS name,
-              u.phone_number AS phone, u.vender_code AS venderCode, u.reject_reason AS reason,
+              u.phone_number AS phone, u.vender_code AS venderCode, u.role_id AS roleId,
+              u.reject_reason AS reason,
               r.name_th AS roleName, CONVERT(varchar(16), u.created_at, 120) AS registeredAt
        FROM dbo.Users u LEFT JOIN dbo.Roles r ON r.id = u.role_id
        WHERE u.id = @0`,
@@ -608,7 +615,18 @@ export class LineNotifyService implements OnModuleInit, OnModuleDestroy {
       ...u,
       id: String(u.id),
       venderName: u.venderCode ? names.get(u.venderCode) || u.venderCode : null,
+      branchName:
+        Number(u.roleId) === Number(RoleId.BRANCH)
+          ? await this.branchNameOf(String(u.id))
+          : null,
     };
+  }
+
+  private async branchNameOf(userId: string): Promise<string | null> {
+    const code = await this.branchService.codeOfUser(userId);
+    if (!code) return null;
+    const branch = await this.branchService.findByCode(code).catch(() => null);
+    return branch ? branchDisplayName(branch) : code; // OPS ล่ม: แสดงรหัสสาขาแทน
   }
 
   // ───────── การ์ดตัวอย่าง (แอดมิน) ─────────

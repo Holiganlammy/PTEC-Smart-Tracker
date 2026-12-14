@@ -45,10 +45,12 @@ type Props = {
   options: JobFilterOptions | null;
   value: JobFilters;
   onApply: (filters: JobFilters) => void;
+  /** ผู้ใช้สาขามีสาขาเดียว ไม่ต้องกรองสาขา */
+  hideBranch?: boolean;
 };
 
 /** ตัวกรองรายการงาน: สถานะ (เลือกได้หลายอัน) / สาขา / ช่วงเวลาที่แจ้งงาน */
-export function JobFilterSheet({ open, onOpenChange, options, value, onApply }: Props) {
+export function JobFilterSheet({ open, onOpenChange, options, value, onApply, hideBranch = false }: Props) {
   const [draft, setDraft] = useState<JobFilters>(value);
 
   // เปิดใหม่ทุกครั้ง → เริ่มจากตัวกรองที่ใช้อยู่จริง
@@ -101,7 +103,7 @@ export function JobFilterSheet({ open, onOpenChange, options, value, onApply }: 
             </div>
           </Field>
 
-          <Field>
+          <Field className={hideBranch ? "hidden" : undefined}>
             <FieldLabel htmlFor="job-filter-branch">สาขา</FieldLabel>
             <Select
               items={branchItems}

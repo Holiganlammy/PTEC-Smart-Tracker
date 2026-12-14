@@ -1,13 +1,15 @@
 import {
   IsEmail,
+  IsIn,
   IsNotEmpty,
   IsOptional,
   IsString,
   Matches,
   MaxLength,
+  ValidateIf,
 } from 'class-validator';
 
-/** Body ของ POST /users/register (หน้าลงทะเบียนผู้รับเหมา) */
+/** Body ของ POST /users/register (หน้าลงทะเบียน: ผู้รับเหมา หรือ สาขา) */
 export class AddUserDto {
   /** LIFF ID Token จาก liff.getIDToken() — userId ของ LINE ได้จากการ verify token นี้เท่านั้น ไม่รับจาก client */
   @IsString()
@@ -30,9 +32,22 @@ export class AddUserDto {
   @MaxLength(200)
   email?: string;
 
-  /** รหัสบริษัทผู้รับเหมา (vender_code) จาก dropdown */
+  /** ประเภทผู้สมัคร ไม่ส่ง = ผู้รับเหมา */
+  @IsOptional()
+  @IsIn(['contractor', 'branch'])
+  userType?: 'contractor' | 'branch';
+
+  /** ผู้รับเหมา: รหัสบริษัท (vender_code) จาก dropdown */
+  @ValidateIf((o: AddUserDto) => o.userType !== 'branch')
   @IsString()
-  @IsNotEmpty()
+  @IsNotEmpty({ message: 'กรุณาเลือกบริษัทผู้รับเหมา' })
   @MaxLength(100)
-  venderCode: string;
+  venderCode?: string;
+
+  /** สาขา: รหัสสาขาจาก dropdown */
+  @ValidateIf((o: AddUserDto) => o.userType === 'branch')
+  @IsString()
+  @IsNotEmpty({ message: 'กรุณาเลือกสาขา' })
+  @MaxLength(20)
+  branchCode?: string;
 }

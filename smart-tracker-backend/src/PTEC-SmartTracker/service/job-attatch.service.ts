@@ -26,11 +26,9 @@ import type {
   UploadKind,
 } from '../type/job-attatch.type';
 
-/** งานที่ผ่านการตรวจสิทธิ์การเข้าถึงมาแล้ว (JobService.findAccessible) */
 export interface AccessibleJob {
   id: string;
   statusId: number;
-  /** บริษัทของงานตอนนี้ — ส่งมาแล้วผู้รับเหมาจะไม่เห็นรูปที่บริษัทอื่นอัปโหลดไว้ (งานที่ถูกย้ายมา) */
   venderCode?: string;
 }
 
@@ -97,7 +95,6 @@ export function fileResponseHeaders(mime: string): Record<string, string> {
   return {
     'Content-Type': mime,
     'Content-Disposition': 'inline',
-    // ไฟล์จาก OPS เป็นของนอกระบบ: ห้ามเบราว์เซอร์เดาชนิดเอง
     'X-Content-Type-Options': 'nosniff',
     'Cache-Control': 'private, max-age=300',
   };

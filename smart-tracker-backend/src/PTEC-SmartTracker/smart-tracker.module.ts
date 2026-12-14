@@ -3,6 +3,11 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { JwtModule } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { AuthController } from './controller/auth.controller';
+import { BranchController } from './controller/branch.controller';
+import { DispatchController } from './controller/dispatch.controller';
+import { UserBranch } from './model/user-branch.model';
+import { BranchService } from './service/branch.service';
+import { DispatchService } from './service/dispatch.service';
 import { JwtAuthGuard } from './guard/jwt-auth.guard';
 import { RolesGuard } from './guard/roles.guard';
 import { AuthSession } from './model/auth-session.model';
@@ -45,6 +50,7 @@ import { VenderService } from './service/vender.service';
       JobMessage,
       JobPart,
       LineNotify,
+      UserBranch,
     ]),
     JwtModule.registerAsync({
       inject: [ConfigService],
@@ -61,8 +67,12 @@ import { VenderService } from './service/vender.service';
     JobAttatchController,
     JobMessageController,
     LineNotifyController,
+    DispatchController,
+    BranchController,
   ],
   providers: [
+    BranchService,
+    DispatchService,
     AuthService,
     JwtAuthGuard,
     RolesGuard,

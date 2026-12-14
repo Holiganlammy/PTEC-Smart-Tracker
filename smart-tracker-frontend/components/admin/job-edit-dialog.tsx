@@ -107,6 +107,7 @@ function JobEditForm({
         <DialogDescription>
           {job.jobCode}
           {job.opsJobCode ? ` · OPS ${job.opsJobCode}` : ""}
+          {job.refCode ? ` · Ref ${job.refCode}` : ""}
         </DialogDescription>
       </DialogHeader>
 

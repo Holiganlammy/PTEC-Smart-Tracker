@@ -50,7 +50,7 @@ function formatSize(bytes: number): string {
 }
 
 /**
- * การ์ด "ไฟล์แนบ" (Figma): ไฟล์ที่ OPS แนบมากับงาน (รูป/PDF/Excel ฯลฯ) แถวละไฟล์ ชื่อ + ขนาด
+ * การ์ด "ไฟล์แนบ" (Figma): ไฟล์ที่แนบมากับงาน จาก OPS หรือตอนแจ้งซ่อม (รูป/PDF/Excel ฯลฯ) แถวละไฟล์ ชื่อ + ขนาด
  * แสดงการ์ดเสมอ แม้ไม่มีไฟล์ (ขึ้นข้อความว่าไม่มี) เพื่อให้หน้ารายละเอียดมีโครงครบตาม Figma
  *  - รูป: กดเพื่อดู modal เล็ก → ปุ่มมุมรูปขยายเป็นเต็มจอ ซูมได้ (ปุ่ม ± / แตะสองครั้ง / บีบนิ้ว)
  *  - PDF: เปิดในแท็บใหม่
@@ -103,7 +103,7 @@ export function JobFiles({ jobId, attachments }: { jobId: string; attachments: J
   return (
     <section className="rounded-2xl border bg-card p-4 shadow-sm">
       <h3 className="mb-1 font-heading text-base font-medium">ไฟล์แนบ</h3>
-      {files.length === 0 && <p className="py-3 text-sm text-muted-foreground">ไม่มีไฟล์แนบจาก OPS</p>}
+      {files.length === 0 && <p className="py-3 text-sm text-muted-foreground">ไม่มีไฟล์แนบ</p>}
       <ul className="divide-y">
         {files.map((a) => {
           const type = fileType(a);

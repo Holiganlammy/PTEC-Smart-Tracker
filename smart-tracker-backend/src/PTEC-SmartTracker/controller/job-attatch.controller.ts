@@ -28,6 +28,15 @@ import { JobService } from '../service/job.service';
 import type { AuthedRequest } from '../type/auth.type';
 import type { UploadedFileLike } from '../type/job-attatch.type';
 
+/** ดูไฟล์ของงานได้ — ผู้ใช้สาขาดูได้อย่างเดียว (อัปโหลด/ลบไม่ได้) */
+const FILE_VIEWERS = [
+  RoleId.CONTRACTOR,
+  RoleId.HEAD,
+  RoleId.SUB_CONTRACTOR,
+  RoleId.ADMIN,
+  RoleId.BRANCH,
+];
+
 /** ไฟล์แนบ/รูปของงาน — /jobs/:id/attachments (สิทธิ์ตามขอบเขตงานเดียวกับ /jobs/:id) */
 @Controller('jobs/:id/attachments')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -39,6 +48,7 @@ export class JobAttatchController {
   ) {}
 
   /** GET /jobs/:id/attachments */
+  @Roles(...FILE_VIEWERS)
   @Get()
   async list(@Param('id', ParseIntPipe) id: number, @Req() req: AuthedRequest) {
     const user = req.currentUser!;
@@ -66,6 +76,7 @@ export class JobAttatchController {
   }
 
   /** GET /jobs/:id/attachments/:attId/file — ตัวไฟล์ (ต้องแนบ Authorization เสมอ ไม่เปิดสาธารณะ) */
+  @Roles(...FILE_VIEWERS)
   @Get(':attId/file')
   async file(
     @Param('id', ParseIntPipe) id: number,

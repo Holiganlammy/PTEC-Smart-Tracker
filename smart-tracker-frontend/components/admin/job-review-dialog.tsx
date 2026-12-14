@@ -14,10 +14,11 @@ import {
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
-import { api, type JobDetail, type ReviewJob } from "@/lib/api";
+import { api, refOf, type DispatchVender, type JobDetail, type ReviewJob } from "@/lib/api";
 import { formatSla } from "@/components/jobs/job-detail";
 import { JobFiles } from "@/components/jobs/job-files";
 import { STATUS_TONE, TONES } from "@/components/jobs/job-list";
+import { DispatchVenderField, useDispatchVenders } from "./dispatch-vender-field";
 
 const dateTimeFormat = new Intl.DateTimeFormat("th-TH", {
   day: "numeric",
@@ -34,14 +35,15 @@ type Props = {
   /** กำลังทำรายการกับงานนี้ (ปิดปุ่มทั้งหมดกันกดซ้ำ) */
   busy: boolean;
   onClose: () => void;
-  onApprove: (job: ReviewJob) => void;
+  /** อนุมัติ = จ่ายงานให้ผู้รับเหมาที่เลือก */
+  onApprove: (job: ReviewJob, vender: DispatchVender) => void;
   onEdit: (job: ReviewJob) => void;
   onReturn: (job: ReviewJob) => void;
 };
 
 /**
- * modal ตรวจงานจาก OPS ของแอดมิน (Figma: iPhone 14 Page 15) — แตะการ์ดในคิวแล้วเปิด
- * แสดงข้อมูลงานครบ + ไฟล์แนบจาก OPS + จุดที่ระบบเตือน แล้วตัดสินใจ: อนุมัติ / แก้ไขข้อมูล / ตีกลับ
+ * modal ตรวจงานรอจ่าย (จาก OPS หรือสาขาแจ้ง) ของแอดมิน (Figma: iPhone 14 Page 15) — แตะการ์ดในคิวแล้วเปิด
+ * แสดงข้อมูลงานครบ + ไฟล์แนบ + จุดที่ระบบเตือน แล้วเลือกผู้รับเหมาและจ่ายงาน / แก้ไขข้อมูล / ตีกลับ
  * (ตีกลับไม่มีใน Figma แต่ flow ของเราต้องใช้ จึงเป็นปุ่มรอง)
  */
 export function JobReviewDialog({ job, busy, onClose, onApprove, onEdit, onReturn }: Props) {
@@ -67,6 +69,10 @@ function ReviewBody({
   // ข้อมูลที่ไม่อยู่ในการ์ดคิว (ความสำคัญ/SLA, คีย์โดย, ไฟล์แนบ) ดึงจากรายละเอียดงาน
   const [detail, setDetail] = useState<JobDetail | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // งานจาก OPS (ผ่าน SCT) และงานที่สาขาแจ้ง ยังไม่มีผู้รับเหมาจริง ให้แอดมินเลือกเอง นอกนั้นเลือกบริษัทเดิมไว้ให้
+  const venders = useDispatchVenders();
+  const [venderCode, setVenderCode] = useState(job.needsVender ? "" : job.venderCode);
+  const target = venders.venders?.find((v) => v.venderCode === venderCode) ?? null;
 
   useEffect(() => {
     let cancelled = false;
@@ -90,17 +96,17 @@ function ReviewBody({
         .filter(Boolean)
         .join(" · ")
     : null;
+  const fromOps = job.opsJobCode !== null;
+  const keyedAt = detail?.opsRequestedAt ?? (fromOps ? null : job.requestedAt);
   const keyedBy = detail
-    ? [detail.keyedByName, detail.opsRequestedAt ? dateTimeFormat.format(new Date(detail.opsRequestedAt)) : null]
-        .filter(Boolean)
-        .join(" · ")
+    ? [detail.keyedByName, keyedAt ? dateTimeFormat.format(new Date(keyedAt)) : null].filter(Boolean).join(" · ")
     : null;
 
   return (
     <>
       <DialogHeader className="pr-8">
         <DialogDescription className="text-left font-mono text-xs">
-          {job.opsJobCode ? `${job.opsJobCode} · ` : ""}
+          {refOf(job) ? `${refOf(job)} · ` : ""}
           {job.jobCode}
         </DialogDescription>
         <DialogTitle className="text-left text-lg leading-snug">{job.jobType ?? "งานซ่อม"}</DialogTitle>
@@ -123,10 +129,12 @@ function ReviewBody({
           {[job.jobType, detail ? priority : null].filter(Boolean).join(" · ") || "—"}
           {!detail && !loadError && <Skeleton className="mt-1 h-4 w-28" />}
         </Row>
-        <Row icon={<BuildingIcon className="size-4" />} label="ผู้รับเหมาที่ OPS เลือก">
-          {job.venderName ?? job.venderCode}
-        </Row>
-        <Row icon={<PenLineIcon className="size-4" />} label="คีย์โดย">
+        {fromOps && (
+          <Row icon={<BuildingIcon className="size-4" />} label="Supplier ที่ OPS เลือก">
+            {job.venderName ?? job.venderCode}
+          </Row>
+        )}
+        <Row icon={<PenLineIcon className="size-4" />} label={fromOps ? "คีย์โดย" : "แจ้งผ่านเว็บโดย"}>
           {detail ? keyedBy || "—" : loadError ? "—" : <Skeleton className="h-4 w-40" />}
         </Row>
       </dl>
@@ -157,15 +165,20 @@ function ReviewBody({
         </div>
       )}
 
+      <section className="space-y-1.5 rounded-2xl border bg-card p-3 text-sm shadow-sm">
+        <h4 className="text-xs font-medium text-muted-foreground">จ่ายงานให้</h4>
+        <DispatchVenderField list={venders} value={venderCode} onChange={setVenderCode} disabled={busy} />
+      </section>
+
       <div className="space-y-2">
         <div className="grid grid-cols-2 gap-2">
           <Button
             className="h-11 gap-1.5 rounded-xl bg-success px-2 text-[13px] text-white hover:bg-success/90"
-            disabled={busy}
-            onClick={() => onApprove(job)}
+            disabled={busy || !target}
+            onClick={() => target && onApprove(job, target)}
           >
             <SendIcon className="size-4 shrink-0" />
-            อนุมัติและส่งให้ผู้รับเหมา
+            จ่ายงานให้ผู้รับเหมา
           </Button>
           <Button
             className="h-11 rounded-xl bg-brand px-2 text-[13px] text-white hover:bg-brand/90"
