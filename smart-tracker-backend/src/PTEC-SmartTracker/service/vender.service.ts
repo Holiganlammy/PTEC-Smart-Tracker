@@ -57,7 +57,8 @@ export class VenderService {
     );
     for (const r of rows) {
       // รหัสเดียวกันอาจมีหลายแถว — เก็บแถวที่มีชื่อ ไม่ให้แถวชื่อว่างทับ
-      if (r.venderName || !names.has(r.venderCode)) names.set(r.venderCode, r.venderName);
+      if (r.venderName || !names.has(r.venderCode))
+        names.set(r.venderCode, r.venderName);
     }
     return names;
   }

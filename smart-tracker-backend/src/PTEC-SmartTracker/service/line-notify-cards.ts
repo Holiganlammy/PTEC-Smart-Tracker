@@ -77,6 +77,8 @@ export const JOB_CARD_KINDS = [
   'unassigned',
   'inspected',
   'rework',
+  'warranty_due',
+  'warranty',
 ] as const;
 export type JobCardKind = (typeof JOB_CARD_KINDS)[number];
 
@@ -483,6 +485,44 @@ const JOB_SPECS: Record<JobCardKind, JobSpecFn> = {
     ],
     highlight: { label: 'สิ่งที่ต้องแก้', text: e.note },
     button: { label: 'ดูงานและแก้ไข', uri: link(`/jobs/${j.id}`) },
+  }),
+
+  // หัวหน้าผู้รับเหมา: ส่งมอบงานหลักแล้ว ต้องคีย์ประกันถึงจะปิดงาน
+  warranty_due: (j, e, link) => ({
+    tone: 'new',
+    badge: 'รอกำหนดประกัน',
+    title: 'ส่งงานแล้ว กรุณากำหนดประกันงานซ่อม',
+    subtitle: subtitle(j),
+    step: 3,
+    headline: headline(j),
+    rows: [
+      { label: 'ผู้ส่งงาน', value: e.actorName },
+      { label: 'ส่งเมื่อ', value: thaiDateTime(e.at) },
+      { label: 'สถานที่', value: placeText(j) },
+      { label: 'ประเภท', value: jobTypeText(j) },
+    ],
+    note: 'บันทึกประกันแล้วงานจะปิดในระบบ',
+    button: {
+      label: 'กำหนดประกันงาน',
+      uri: link(`/jobs/${j.id}/warranty`),
+    },
+  }),
+
+  // แอดมิน (แทนผู้ว่าจ้าง): กำหนด/แก้ประกันงานซ่อมแล้ว — note = สรุปประกันจากประวัติงาน
+  warranty: (j, e, link) => ({
+    tone: 'accepted',
+    badge: e.fromStatusId === null ? 'แก้ไขประกัน' : 'ปิดงานแล้ว',
+    title: 'บันทึกประกันงานซ่อมแล้ว',
+    subtitle: subtitle(j),
+    step: 3,
+    headline: headline(j),
+    rows: [
+      { label: 'บริษัท', value: j.venderName },
+      { label: 'บันทึกโดย', value: e.actorName },
+      { label: 'บันทึกเมื่อ', value: thaiDateTime(e.at) },
+    ],
+    highlight: { label: 'ประกัน', text: e.note },
+    button: { label: 'ดูงาน', uri: link(`/jobs/${j.id}`) },
   }),
 };
 

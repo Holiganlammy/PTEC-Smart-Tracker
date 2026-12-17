@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckIcon, WrenchIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, WrenchIcon } from "lucide-react";
 import type { JobAttatch, JobDetail, JobTimelineEvent } from "@/lib/api";
 import { JobPhotos } from "./job-photos";
 import { formatBaht, formatQty, lineTotal, sumTotal } from "./parts-format";
@@ -27,6 +27,8 @@ const STATUS_CANCELLED = 9;
 const ACTION_REWORK = "rework";
 /** ผู้รับเหมาหลักตรวจรับงานย่อยผ่าน (ส่งมอบ → ปิดงาน) */
 const ACTION_INSPECTED = "inspected";
+/** กำหนดประกันงานซ่อมหลังส่งมอบ (ส่งมอบ → ปิดงาน) */
+const ACTION_WARRANTY = "warranty";
 
 const stepOf = (statusId: number) => STEPS.findIndex((s) => (s.statuses as readonly number[]).includes(statusId));
 
@@ -197,11 +199,21 @@ export function Timeline({
                       }`}
                     >
                       <p className="font-medium">
-                        {closeEvent.action === ACTION_INSPECTED ? "ตรวจรับผ่าน" : "ปิดงาน"}
+                        {closeEvent.action === ACTION_INSPECTED
+                          ? "ตรวจรับผ่าน"
+                          : closeEvent.action === ACTION_WARRANTY
+                            ? "บันทึกประกัน · ปิดงาน"
+                            : "ปิดงาน"}
                         {closeEvent.actorName && ` โดย ${closeEvent.actorName}`}
                       </p>
                       <p className="opacity-80">{dateTimeFormat.format(new Date(closeEvent.at))}</p>
-                      {closeEvent.note && <p className="whitespace-pre-line text-foreground">หมายเหตุ: {closeEvent.note}</p>}
+                      {/* บันทึกประกัน: note เป็นสรุปประกันตอนปิดงาน (ค่าล่าสุดดูที่การ์ดสถานะประกัน) */}
+                      {closeEvent.note && (
+                        <p className="whitespace-pre-line text-foreground">
+                          {closeEvent.action === ACTION_WARRANTY ? "" : "หมายเหตุ: "}
+                          {closeEvent.note}
+                        </p>
+                      )}
                     </div>
                   )}
                   <JobPhotos
@@ -229,29 +241,39 @@ export function Timeline({
   );
 }
 
-/** รายการอะไหล่ที่ใช้ซ่อม ในขั้นส่งงาน: ชื่อ · จำนวน × ราคาต่อหน่วย · รวม และยอดรวมทั้งหมด */
+/**
+ * รายการอะไหล่ที่ใช้ซ่อม ในขั้นส่งงาน — พับไว้ก่อน (รายการเยอะจะได้ไม่ยาว) หัวข้อบอกจำนวนกับยอดรวม
+ * เปิดแล้วเห็น ชื่อ · จำนวน × ราคาต่อหน่วย · รวม และยอดรวมทั้งหมด
+ */
 function UsedParts({ parts }: { parts: TimelineJob["parts"] }) {
+  const total = `${formatBaht(sumTotal(parts))} บาท`;
   return (
-    <div className="mt-1.5 rounded-lg bg-muted px-3 py-2 text-xs">
-      <p className="font-medium">อะไหล่ที่ใช้ {parts.length} รายการ</p>
-      <ul className="divide-y">
-        {parts.map((p) => (
-          <li key={p.id} className="flex items-start justify-between gap-3 py-1.5">
-            <div className="min-w-0">
-              <p className="break-words">{p.name}</p>
-              <p className="text-muted-foreground tabular-nums">
-                {formatQty(p.quantity)} × {formatBaht(p.unitPrice)}
-              </p>
-            </div>
-            <span className="shrink-0 tabular-nums">{formatBaht(lineTotal(p.quantity, p.unitPrice))}</span>
-          </li>
-        ))}
-      </ul>
-      <p className="flex justify-between gap-3 border-t pt-1.5 font-medium">
-        <span>รวมทั้งหมด</span>
-        <span className="tabular-nums">{formatBaht(sumTotal(parts))} บาท</span>
-      </p>
-    </div>
+    <details className="group mt-1.5 rounded-lg bg-muted text-xs">
+      <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg px-3 py-2.5 font-medium outline-none focus-visible:ring-2 focus-visible:ring-brand/50 [&::-webkit-details-marker]:hidden">
+        <span className="min-w-0 flex-1">อะไหล่ที่ใช้ {parts.length} รายการ</span>
+        <span className="shrink-0 tabular-nums group-open:hidden">{total}</span>
+        <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" />
+      </summary>
+      <div className="px-3 pb-2">
+        <ul className="divide-y border-t">
+          {parts.map((p) => (
+            <li key={p.id} className="flex items-start justify-between gap-3 py-1.5">
+              <div className="min-w-0">
+                <p className="break-words">{p.name}</p>
+                <p className="text-muted-foreground tabular-nums">
+                  {formatQty(p.quantity)} × {formatBaht(p.unitPrice)}
+                </p>
+              </div>
+              <span className="shrink-0 tabular-nums">{formatBaht(lineTotal(p.quantity, p.unitPrice))}</span>
+            </li>
+          ))}
+        </ul>
+        <p className="flex justify-between gap-3 border-t pt-1.5 font-medium">
+          <span>รวมทั้งหมด</span>
+          <span className="tabular-nums">{total}</span>
+        </p>
+      </div>
+    </details>
   );
 }
 

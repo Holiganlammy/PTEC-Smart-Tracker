@@ -16,6 +16,7 @@ import { JobAttatchController } from './controller/job-attatch.controller';
 import { JobController } from './controller/job.controller';
 import { JobMessageController } from './controller/job-message.controller';
 import { LineNotifyController } from './controller/line-notify.controller';
+import { ScoreController } from './controller/score.controller';
 import { UserController } from './controller/user.controller';
 import { VenderController } from './controller/vender.controller';
 import { Job } from './model/job.model';
@@ -31,6 +32,8 @@ import { JobAttatchService } from './service/job-attatch.service';
 import { JobMessageService } from './service/job-message.service';
 import { JobService } from './service/job.service';
 import { JobSubService } from './service/job-sub.service';
+import { JobRatingService } from './service/job-rating.service';
+import { JobWarrantyService } from './service/job-warranty.service';
 import { LineAuthService } from './service/line-auth.service';
 import { LineMessagingService } from './service/line-messaging.service';
 import { LineNotifyService } from './service/line-notify.service';
@@ -69,6 +72,7 @@ import { VenderService } from './service/vender.service';
     LineNotifyController,
     DispatchController,
     BranchController,
+    ScoreController,
   ],
   providers: [
     BranchService,
@@ -81,6 +85,8 @@ import { VenderService } from './service/vender.service';
     VenderService,
     JobService,
     JobSubService,
+    JobWarrantyService,
+    JobRatingService,
     JobAttatchService,
     JobMessageService,
     LineMessagingService,

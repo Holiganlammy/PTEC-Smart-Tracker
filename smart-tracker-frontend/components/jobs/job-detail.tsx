@@ -40,8 +40,12 @@ import { currentStep, formatDuration, Stepper, Timeline } from "./job-timeline";
 import { SubJobsCard } from "./job-subjobs";
 import { dueRemainingMs as subDueRemainingMs, formatSubDue, subStatusOf } from "./sub-job-format";
 import { useJob } from "./use-job";
+import { RatingCard } from "./rating-card";
+import { WarrantyCard } from "./warranty-card";
 
 const STATUS_PENDING_REVIEW = 1;
+const STATUS_DELIVERED = 6;
+const STATUS_COMPLETED = 7;
 const STATUS_RETURNED = 8;
 const STATUS_REJECTED = 10;
 
@@ -315,6 +319,14 @@ export function JobDetailBody({
           <Stepper step={step} />
         </section>
       )}
+
+      {/* ส่งมอบแล้ว: ขั้นต่อไปคือกำหนดประกันงานซ่อม (เฉพาะงานหลัก) — ครั้งแรกบันทึกแล้วงานปิด */}
+      {job.parentJobId === null && (job.statusId === STATUS_DELIVERED || job.statusId === STATUS_COMPLETED) && (
+        <WarrantyCard job={job} withAction />
+      )}
+
+      {/* ปิดงานแล้ว: ผลประเมินจากผู้ว่าจ้าง (Operation + ผู้จัดการสาขา) และปุ่มไปประเมิน — ประเมินได้หลังคีย์ประกันเท่านั้น */}
+      <RatingCard job={job} />
 
       {/* ประวัติโดยละเอียด (งานที่ยังไม่ได้จ่าย/ถูกตีกลับ ยังไม่มีขั้นตอนให้แสดง) */}
       {!waitingDispatch && !returned && (

@@ -7,7 +7,6 @@ import { SmartTrackerModule } from './PTEC-SmartTracker/smart-tracker.module';
 
 @Module({
   imports: [
-    // .env.local มาก่อน .env (ค่าที่ซ้ำกันใช้ของไฟล์แรก)
     ConfigModule.forRoot({
       isGlobal: true,
       envFilePath: ['.env.local', '.env'],

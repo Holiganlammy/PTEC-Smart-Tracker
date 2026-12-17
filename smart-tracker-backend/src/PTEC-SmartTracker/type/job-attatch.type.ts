@@ -6,7 +6,6 @@ export type AttatchKind =
   | 'completed' // ส่งงาน
   | 'document';
 
-/** ชนิดที่ผู้ใช้อัปโหลดจากระบบเราได้ (report มาจาก OPS เท่านั้น) */
 export type UploadKind = 'accepted' | 'progress' | 'completed';
 
 export interface JobAttatchItem {
@@ -19,11 +18,9 @@ export interface JobAttatchItem {
   sizeBytes: number | null;
   uploadedByName: string | null;
   createdAt: string;
-  /** ผู้ใช้คนนี้ลบไฟล์นี้ได้ */
   canDelete: boolean;
 }
 
-/** ไฟล์ที่ multer ส่งมา (ใช้ memoryStorage) */
 export interface UploadedFileLike {
   originalname: string;
   mimetype: string;

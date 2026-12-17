@@ -29,6 +29,8 @@ import {
 import { ListJobsQuery } from '../dto/job-query.dto';
 import { ChangeJobStatusDto } from '../dto/job-status.dto';
 import { CreateSubJobDto, InspectSubJobDto } from '../dto/job-sub.dto';
+import { RateJobDto } from '../dto/job-rating.dto';
+import { SaveWarrantyDto } from '../dto/job-warranty.dto';
 import type { Response } from 'express';
 import {
   fileResponseHeaders,
@@ -293,7 +295,35 @@ export class JobController {
     return this.jobService.returnJob(String(id), req.currentUser!.id, dto.note);
   }
 
-  /** GET /jobs/:id/part-suggestions — ชื่ออะไหล่ที่บริษัทของงานเคยใช้ (Auto Complete หน้าส่งงานซ่อม) */
+  /**
+   * PATCH /jobs/:id/warranty { hasWarranty, endDate?, note? } — ประกันงานซ่อมของงานที่ส่งมอบแล้ว
+   * ครั้งแรกบันทึกแล้วงานเป็น "ปิดงาน" คืนรายละเอียดงานล่าสุด
+   */
+  @Roles(RoleId.HEAD, RoleId.ADMIN)
+  @Patch(':id/warranty')
+  saveWarranty(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: SaveWarrantyDto,
+    @Req() req: AuthedRequest,
+  ) {
+    return this.jobService.saveWarranty(req.currentUser!, String(id), dto);
+  }
+
+  /**
+   * POST /jobs/:id/rating { part, scores[5], comment? } — ประเมินผลงานผู้รับเหมาหลังปิดงาน ส่วนละครั้ง
+   * แอดมินประเมินส่วน operation, ผู้ใช้สาขาของงานประเมินส่วน branch — คืนรายละเอียดงานล่าสุด
+   */
+  @Roles(RoleId.ADMIN, RoleId.BRANCH)
+  @Post(':id/rating')
+  rateJob(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: RateJobDto,
+    @Req() req: AuthedRequest,
+  ) {
+    return this.jobService.rateJob(req.currentUser!, String(id), dto);
+  }
+
+  /** GET /jobs/:id/part-suggestions —ชื่ออะไหล่ที่บริษัทของงานเคยใช้ (Auto Complete หน้าส่งงานซ่อม) */
   @Roles(RoleId.CONTRACTOR, RoleId.HEAD, RoleId.SUB_CONTRACTOR)
   @Get(':id/part-suggestions')
   partSuggestions(

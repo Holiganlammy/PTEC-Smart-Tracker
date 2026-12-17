@@ -1,5 +1,6 @@
 import { JobStatusId } from '../model/job-status.model';
 import { RoleId } from '../model/role.model';
+import type { RatingPart } from '../type/job-rating.type';
 
 /**
  * กติกาว่าใครทำอะไรกับงานได้ (ฟังก์ชันล้วน ไม่แตะ DB — ทดสอบได้ตรง ๆ)
@@ -126,6 +127,52 @@ export function isSubJobInspector(user: Actor, parent: JobOwnership): boolean {
     return true;
   }
   return SUB_JOB_DISPATCHERS.includes(role) && isJobOwner(user, parent);
+}
+
+/**
+ * กำหนดประกันงานซ่อมได้ไหม: เฉพาะงานหลัก
+ *  - หัวหน้าของบริษัทผู้รับเหมา: งานที่ส่งมอบแล้ว (บันทึกแล้วงานปิด แก้เองไม่ได้)
+ *  - แอดมิน: งานที่ส่งมอบแล้ว และแก้ของงานที่ปิดแล้วได้
+ */
+export function canSetWarranty(
+  user: Actor & { venderCode?: string | null },
+  job: { statusId: number; venderCode: string; isSubJob: boolean },
+): boolean {
+  if (job.isSubJob) return false;
+  const role = Number(user.roleId);
+  const delivered = job.statusId === Number(JobStatusId.DELIVERED);
+  if (role === Number(RoleId.ADMIN)) {
+    return delivered || job.statusId === Number(JobStatusId.COMPLETED);
+  }
+  return (
+    delivered &&
+    role === Number(RoleId.HEAD) &&
+    user.venderCode === job.venderCode
+  );
+}
+
+/** ส่วนของการประเมินที่บทบาทนี้ทำได้: แอดมิน = Contact Center · Operation, ผู้ใช้สาขา = ผู้จัดการสาขา */
+export function ratingPartOf(roleId: number): RatingPart | null {
+  const role = Number(roleId);
+  if (role === Number(RoleId.ADMIN)) return 'operation';
+  if (role === Number(RoleId.BRANCH)) return 'branch';
+  return null;
+}
+
+/**
+ * ประเมินงานนี้ได้ไหม: เฉพาะงานหลักที่ปิดงานแล้ว (คีย์ประกันเสร็จ) ส่วนละครั้ง
+ * คืนส่วนที่ผู้ใช้ประเมินได้ (null = ประเมินไม่ได้) — สาขาต้องเป็นงานของสาขาตัวเอง ตรวจที่ JobService.findAccessible
+ */
+export function canRateJob(
+  user: Actor,
+  job: { statusId: number; isSubJob: boolean },
+  rated: RatingPart[],
+): RatingPart | null {
+  if (job.isSubJob || job.statusId !== Number(JobStatusId.COMPLETED)) {
+    return null;
+  }
+  const part = ratingPartOf(user.roleId);
+  return part !== null && !rated.includes(part) ? part : null;
 }
 
 /** เหตุที่พิมพ์แชทไม่ได้ (UI แปลงเป็นข้อความไทยเอง) */

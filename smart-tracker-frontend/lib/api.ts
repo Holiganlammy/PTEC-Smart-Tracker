@@ -119,6 +119,75 @@ export type Job = {
   reworking?: boolean;
   /** เฉพาะรายการงานของผู้ใช้สาขา: ชื่อผู้รับเหมา (null = ยังไม่ได้เลือก) */
   venderName?: string | null;
+  /** ดาวและสิทธิ์ประเมินบนการ์ดในรายการ — เฉพาะงานหลักที่ปิดงานแล้ว */
+  ratingBrief?: JobRatingBrief | null;
+};
+
+/** 2 ส่วนของการประเมิน: Contact Center · Operation (แอดมิน) และผู้จัดการสาขา */
+export type RatingPart = "operation" | "branch";
+
+export type JobRatingBrief = {
+  /** เฉลี่ยทุกหัวข้อที่ประเมินแล้ว (null = ยังไม่มีใครประเมิน) */
+  average: number | null;
+  /** ส่วนที่ประเมินแล้ว */
+  parts: RatingPart[];
+  /** ผู้ใช้คนนี้ประเมินงานนี้ได้ (ปุ่ม "ประเมินงาน") */
+  canRate: boolean;
+};
+
+export type JobRatingPart = {
+  part: RatingPart;
+  /** คะแนน 1-5 ตามลำดับหัวข้อ */
+  scores: number[];
+  average: number;
+  comment: string | null;
+  byName: string | null;
+  at: string;
+};
+
+export type JobRating = {
+  parts: JobRatingPart[];
+  average: number | null;
+  /** ประเมินครบ 2 ส่วนแล้ว */
+  complete: boolean;
+  /** ส่วนที่ผู้ใช้คนนี้ประเมินได้ตอนนี้ (null = ประเมินไม่ได้/ประเมินแล้ว) */
+  canRate: RatingPart | null;
+};
+
+export type RateJobInput = { part: RatingPart; scores: number[]; comment?: string };
+
+export type ScoreItem = {
+  jobId: string;
+  jobCode: string;
+  refCode: string | null;
+  jobType: string | null;
+  branchName: string | null;
+  average: number;
+  operation: number[];
+  branch: number[];
+  branchByName: string | null;
+  operationComment: string | null;
+  branchComment: string | null;
+  at: string;
+};
+
+export type ScoreFilter = "all" | "high" | "low";
+
+/** คะแนนของบริษัท (หน้า "คะแนนของฉัน") — นับเฉพาะงานที่ประเมินครบ 2 ส่วน */
+export type CompanyScore = {
+  venderCode: string;
+  venderName: string | null;
+  jobs: number;
+  average: number | null;
+  partAverages: Record<RatingPart, number | null>;
+  topicAverages: Record<RatingPart, number[]>;
+  /** จำนวนงานตามดาว index 0 = 1 ดาว … 4 = 5 ดาว */
+  distribution: number[];
+  waiting: { count: number; codes: string[] };
+  items: ScoreItem[];
+  total: number;
+  page: number;
+  pageSize: number;
 };
 
 /** เลข Ref ของงาน: มาจาก OPS = เลขงาน OPS, สร้างจากเว็บ = ตัวย่อ + เลขรัน */
@@ -324,7 +393,26 @@ export type JobDetail = Job & {
   venderName: string | null;
   /** เหตุผลที่แอดมินตีกลับ (เฉพาะงานสถานะตีกลับ) */
   returnReason: string | null;
+  /** ประกันงานซ่อม (เฉพาะงานหลักที่ส่งมอบ/ปิดแล้ว null = ยังไม่กำหนด) */
+  warranty: JobWarranty | null;
+  /** ผู้ใช้คนนี้กำหนด/แก้ประกันได้ตอนนี้ (หัวหน้าผู้รับเหมา/แอดมิน) */
+  canSetWarranty: boolean;
+  /** ผลประเมินหลังปิดงาน (เฉพาะงานหลักที่ปิดแล้ว null = ยังไม่ถึงขั้นประเมิน) */
+  rating: JobRating | null;
 };
+
+export type JobWarranty = {
+  hasWarranty: boolean;
+  /** วันเริ่มนับ = วันส่งงาน "YYYY-MM-DD" */
+  startDate: string;
+  /** null = ไม่มีประกัน */
+  endDate: string | null;
+  note: string | null;
+  byName: string | null;
+  at: string;
+};
+
+export type SaveWarrantyInput = { hasWarranty: boolean; endDate?: string; note?: string };
 
 /** needsVender = งานจาก OPS หรือสาขาแจ้ง ที่ยังไม่มีผู้รับเหมาจริง แอดมินต้องเลือกก่อน */
 export type ReviewJob = Job & { venderName: string | null; needsVender: boolean };
@@ -429,6 +517,20 @@ export const api = {
     http.get<JobFilterOptions>("/jobs/filters", { params: { venderCode: venderCode || undefined } }),
   getJob: (id: string) => http.get<JobDetail>(`/jobs/${id}`),
   getPartSuggestions: (jobId: string) => http.get<PartSuggestion[]>(`/jobs/${jobId}/part-suggestions`),
+  /** ประกันงานซ่อมของงานที่ส่งมอบแล้ว — ครั้งแรกบันทึกแล้วงานปิด คืนรายละเอียดงานล่าสุด */
+  saveWarranty: (jobId: string, input: SaveWarrantyInput) =>
+    http.patch<JobDetail>(`/jobs/${jobId}/warranty`, input),
+  /** ประเมินผลงานผู้รับเหมาหลังปิดงาน (แอดมิน = Operation, สาขา = ผู้จัดการสาขา) ส่วนละครั้ง คืนรายละเอียดงานล่าสุด */
+  rateJob: (jobId: string, input: RateJobInput) => http.post<JobDetail>(`/jobs/${jobId}/rating`, input),
+  /** คะแนนของบริษัท (แอดมินเลือกบริษัทได้) */
+  getScores: (params: { filter?: ScoreFilter; page?: number; venderCode?: string }) =>
+    http.get<CompanyScore>("/scores", {
+      params: {
+        filter: params.filter && params.filter !== "all" ? params.filter : undefined,
+        page: params.page && params.page > 1 ? params.page : undefined,
+        venderCode: params.venderCode || undefined,
+      },
+    }),
   changeJobStatus: (id: string, input: ChangeJobStatusInput) => {
     const form = new FormData();
     form.append("action", input.action);

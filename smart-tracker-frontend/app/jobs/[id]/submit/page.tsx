@@ -9,7 +9,6 @@ export const metadata: Metadata = { title: "ส่งงานซ่อม | PTE
 export default function JobSubmitPage({ params }: { params: Promise<{ id: string }> }) {
   return (
     <PortalShell title="ส่งงานซ่อม">
-      {/* params เป็นข้อมูลตอนรันจริง ต้องอ่านใน Suspense เพื่อให้ส่วนโครงหน้า prerender ได้ */}
       <Suspense fallback={<SubmitSkeleton />}>
         <JobSubmitContent params={params} />
       </Suspense>

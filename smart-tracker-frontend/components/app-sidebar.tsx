@@ -42,11 +42,13 @@ type NavItem = {
   ready: boolean;
 };
 
+const SCORE_HREF = "/score";
+
 const MAIN_MENU: NavItem[] = [
   { label: "หน้าหลัก", href: "/", Icon: HomeIcon, ready: true },
   { label: "รายการงาน", href: "/jobs", Icon: ClipboardListIcon, ready: true },
   { label: "ติดตามงาน", href: "/tracking", Icon: MapPinIcon, ready: false },
-  { label: "คะแนนของฉัน", href: "/score", Icon: StarIcon, ready: false },
+  { label: "คะแนนของฉัน", href: "/score", Icon: StarIcon, ready: true },
   { label: "คู่มือการใช้งาน", href: "/guide", Icon: BookOpenIcon, ready: false },
 ];
 
@@ -82,6 +84,7 @@ export function AppSidebar() {
 
   const isAdmin = me?.roleId === RoleId.ADMIN && me.status === "approved" && me.active;
   const isBranch = me?.roleId === RoleId.BRANCH;
+  const isSub = me?.roleId === RoleId.SUB_CONTRACTOR; // ผู้รับเหมาช่วงไม่ถูกประเมิน ไม่มีหน้าคะแนน
   const fullName = me ? [me.firstName, me.lastName].filter(Boolean).join(" ") : "";
   const orgName = isBranch
     ? (me?.branchName ?? me?.branchCode)
@@ -133,7 +136,7 @@ export function AppSidebar() {
       <SidebarContent className="px-2 py-2">
         <NavGroup
           label="เมนูหลัก"
-          items={isBranch ? BRANCH_MENU : MAIN_MENU}
+          items={isBranch ? BRANCH_MENU : isSub ? MAIN_MENU.filter((i) => i.href !== SCORE_HREF) : MAIN_MENU}
           pathname={pathname}
           onNavigate={() => setOpenMobile(false)}
         />

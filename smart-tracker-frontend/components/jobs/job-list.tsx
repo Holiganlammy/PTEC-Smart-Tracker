@@ -32,6 +32,7 @@ import {
 import { branchLabel } from "@/lib/utils";
 import { useMemberGate } from "@/lib/use-member-gate";
 import { countActiveFilters, EMPTY_FILTERS, JobFilterSheet } from "./job-filter-sheet";
+import { ScoreBadge } from "./rating-stars";
 
 
 const GROUPS: { value: JobGroup; label: string }[] = [
@@ -90,6 +91,8 @@ type ViewProps = {
   isSub?: boolean;
   /** ผู้ใช้สาขา: ดูงานของสาขาอย่างเดียว + ปุ่มแจ้งซ่อม */
   isBranch?: boolean;
+  /** หัวหน้า/แอดมิน: งานที่ส่งมอบแล้วมีปุ่ม "กำหนดประกัน" */
+  canWarranty?: boolean;
   group: JobGroup;
   onGroupChange: (group: JobGroup) => void;
   counts: JobCounts | null;
@@ -107,13 +110,27 @@ type ViewProps = {
 };
 
 /**
- * ปุ่มท้ายการ์ด: งานใหม่ = "ดูและรับงาน", กำลังทำ/รออะไหล่ = "ติดตาม" + "ส่งงาน", อื่น ๆ = "ติดตาม"
+ * ปุ่มท้ายการ์ด: งานใหม่ = "ดูและรับงาน", กำลังทำ/รออะไหล่ = "ติดตาม" + "ส่งงาน",
+ * งานหลักที่ส่งมอบแล้ว = "ติดตาม" + "กำหนดประกัน" (canWarranty = หัวหน้า/แอดมิน),
+ * งานที่ปิดแล้วและผู้ใช้ยังไม่ได้ประเมินส่วนของตัวเอง = "ติดตาม" + "ประเมินงาน" (แอดมิน/สาขา), อื่น ๆ = "ติดตาม"
  * ปุ่มเหล่านี้แค่พาไปหน้าที่ทำรายการ (สิทธิ์จริงเซิร์ฟเวอร์ตรวจอีกชั้น) — readOnly (สาขา) มีแค่ "ติดตาม"
  */
-function JobCardActions({ job, readOnly = false }: { job: Job; readOnly?: boolean }) {
+function JobCardActions({
+  job,
+  readOnly = false,
+  canWarranty = false,
+}: {
+  job: Job;
+  readOnly?: boolean;
+  canWarranty?: boolean;
+}) {
   const detail = `/jobs/${job.id}`;
   const canAccept = !readOnly && job.statusCode === "new";
   const canSubmit = !readOnly && (job.statusCode === "in_progress" || job.statusCode === "waiting_parts");
+  // ส่งมอบแล้วยังไม่ปิด = ยังไม่ได้คีย์ประกัน (คีย์แล้วสถานะเป็นปิดงาน)
+  const needsWarranty = canWarranty && job.statusCode === "delivered" && job.parentJobId === null;
+  // ปิดงานแล้ว (คีย์ประกันเสร็จ) และยังไม่ได้ประเมินส่วนของผู้ใช้คนนี้ (แอดมิน = Operation, สาขา = ผู้จัดการสาขา)
+  const canRate = job.ratingBrief?.canRate === true;
   return (
     <div className="flex gap-2 border-t pt-3">
       {canAccept ? (
@@ -134,6 +151,24 @@ function JobCardActions({ job, readOnly = false }: { job: Job; readOnly?: boolea
               ส่งงาน
             </Button>
           )}
+          {needsWarranty && (
+            <Button
+              className="h-10 flex-1 rounded-xl bg-brand text-white hover:bg-brand/90"
+              nativeButton={false}
+              render={<Link href={`${detail}/warranty`} />}
+            >
+              กำหนดประกัน
+            </Button>
+          )}
+          {canRate && (
+            <Button
+              className="h-10 flex-1 rounded-xl bg-brand text-white hover:bg-brand/90"
+              nativeButton={false}
+              render={<Link href={`${detail}/rating`} />}
+            >
+              ประเมินงาน
+            </Button>
+          )}
         </>
       )}
     </div>
@@ -145,6 +180,7 @@ export function JobListView({
   venderPicker,
   isSub,
   isBranch,
+  canWarranty,
   group,
   onGroupChange,
   counts,
@@ -305,7 +341,7 @@ export function JobListView({
                 job={job}
                 venderName={isBranch ? (job.venderName ?? "รอแอดมินเลือกผู้รับเหมา") : undefined}
                 hideOrigin={isBranch}
-                footer={<JobCardActions job={job} readOnly={isBranch} />}
+                footer={<JobCardActions job={job} readOnly={isBranch} canWarranty={canWarranty} />}
               />
             ))}
           </div>
@@ -363,6 +399,15 @@ export function JobCard({
         <div className="space-y-1">
           <h3 className="font-heading text-base leading-snug font-medium">{job.jobType ?? "งานซ่อม"}</h3>
           {!hideOrigin && <OriginTags job={job} />}
+          {/* งานที่ปิดแล้วและมีผลประเมิน: ดาวเฉลี่ย (ครบ 2 ส่วนไม่ต้องบอกจำนวนส่วน) */}
+          {job.ratingBrief?.average != null && (
+            <div className="py-0.5">
+              <ScoreBadge
+                average={job.ratingBrief.average}
+                suffix={job.ratingBrief.parts.length < 2 ? `ประเมินแล้ว ${job.ratingBrief.parts.length}/2 ส่วน` : undefined}
+              />
+            </div>
+          )}
           {job.details && (
             <p className="line-clamp-2 text-sm leading-relaxed whitespace-pre-line text-muted-foreground">
               {job.details}
@@ -452,7 +497,7 @@ function Row({ icon, children }: { icon: React.ReactNode; children: React.ReactN
 }
 
 /** แอดมินจำบริษัทที่เลือกดูไว้ (กดกลับจากหน้ารายละเอียดแล้วยังอยู่บริษัทเดิม) */
-const PICKED_VENDER_KEY = "jobList.pickedVender";
+export const PICKED_VENDER_KEY = "jobList.pickedVender";
 
 function readPickedVender(): string | null {
   try {
@@ -597,6 +642,7 @@ export function JobList() {
           isAdmin ? { venders: venderOptions, value: venderCode ?? "", onChange: changeVender } : undefined
         }
         isSub={gate.me.roleId === RoleId.SUB_CONTRACTOR}
+        canWarranty={isAdmin || gate.me.roleId === RoleId.HEAD}
         group={group}
         onGroupChange={(g) => {
           setGroup(g);

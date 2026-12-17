@@ -1,10 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertTriangleIcon, CheckIcon, SendIcon } from "lucide-react";
 import { toast } from "sonner";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { DatePicker, toDateStr, toTimeStr, useNow } from "@/components/date-picker";
 import { TimePicker } from "@/components/time-picker";
 import { Button } from "@/components/ui/button";
@@ -17,6 +18,7 @@ import { PartsEditor } from "./parts-editor";
 import { isBlankPart, partProblem, toDraft, toPartInputs, type PartDraft } from "./parts-format";
 import { PhotoPicker } from "./photo-picker";
 import { isCutOff, pendingSubJobs, subStatusOf } from "./sub-job-format";
+import { clearDraft, readDraft, writeDraft } from "./submit-draft";
 import { useJob } from "./use-job";
 
 /** หน้า "ส่งงานซ่อม" (Figma Page 5): วันเวลาที่เสร็จ รูปก่อน/หลังซ่อม รายละเอียดการซ่อม อะไหล่ที่ใช้ แล้วเปลี่ยนสถานะเป็นส่งมอบ */
@@ -79,15 +81,40 @@ function repairedProblem(repairedAt: string, reportedAt: string, now: Date): str
 function SubmitForm({ job }: { job: JobDetail }) {
   const router = useRouter();
   const now = useNow();
+  // ร่างที่กรอกค้างไว้ในเครื่อง (เน็ตหลุด/ปิดหน้าไป) อ่านครั้งเดียวตอนเปิดหน้า
+  const reworkKey = job.rework?.at ?? null;
+  const [restored, setRestored] = useState(() => readDraft(job.id, reworkKey));
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
   // ตั้งต้นที่เวลาปัจจุบัน (ค่าเดียวกับ now ตอนเปิดหน้า จะได้ไม่ฟ้องว่าเกินเวลาปัจจุบัน)
-  const [date, setDate] = useState(() => toDateStr(now));
-  const [time, setTime] = useState(() => toTimeStr(now));
+  const [date, setDate] = useState(() => restored?.repaired?.date ?? toDateStr(now));
+  const [time, setTime] = useState(() => restored?.repaired?.time ?? toTimeStr(now));
+  const [timePicked, setTimePicked] = useState(() => restored?.repaired != null);
   const [before, setBefore] = useState<File[]>([]);
   const [after, setAfter] = useState<File[]>([]);
-  const [details, setDetails] = useState("");
+  const [details, setDetails] = useState(() => restored?.details ?? "");
   // งานที่ถูกตีกลับ: เติมรายการที่ส่งรอบก่อนให้แก้ (ส่งใหม่ = แทนทั้งชุด)
-  const [parts, setParts] = useState<PartDraft[]>(() => job.parts.map(toDraft));
+  const [parts, setParts] = useState<PartDraft[]>(() => restored?.parts ?? job.parts.map(toDraft));
   const [busy, setBusy] = useState(false);
+
+  // ต่างจากค่าตั้งต้น = มีของที่ต้องเก็บ (เก็บทุกครั้งที่แก้)
+  const partsText = (rows: PartDraft[]) => JSON.stringify(rows.filter((p) => !isBlankPart(p)).map((p) => [p.name, p.qty, p.price]));
+  const hasDraft = timePicked || details !== "" || partsText(parts) !== partsText(job.parts.map(toDraft));
+
+  useEffect(() => {
+    if (hasDraft) writeDraft(job.id, reworkKey, { repaired: timePicked ? { date, time } : null, details, parts });
+    else clearDraft(job.id);
+  }, [hasDraft, job.id, reworkKey, timePicked, date, time, details, parts]);
+
+  /** ทิ้งร่างแล้วกลับเป็นฟอร์มเปล่า (ถามยืนยันก่อน กันแตะพลาด) — รูปที่เลือกไว้ไม่แตะ */
+  function discardDraft() {
+    setConfirmDiscard(false);
+    setDate(toDateStr(now));
+    setTime(toTimeStr(now));
+    setTimePicked(false);
+    setDetails("");
+    setParts(job.parts.map(toDraft));
+    setRestored(null);
+  }
 
   // งานที่ถูกตีกลับ: รูปหลังซ่อมรอบก่อนไม่นับ ต้องมีรูปหลังแก้ไขที่แนบหลังจากถูกตีกลับ (ตรงกับที่ server ตรวจ)
   const reworkAt = job.rework ? new Date(job.rework.at).getTime() : null;
@@ -104,6 +131,7 @@ function SubmitForm({ job }: { job: JobDetail }) {
 
   /** เปลี่ยนวัน: ถ้าเวลาที่เลือกไว้เลยช่วงของวันใหม่ (วันนี้ = ไม่เกินตอนนี้, วันแจ้งงาน = ไม่ก่อนเวลาแจ้ง) ขยับเข้าช่วงให้ */
   function changeDate(next: string) {
+    setTimePicked(true);
     setDate(next);
     if (next === today && time > nowTime) setTime(nowTime);
     else if (next === reportedDate && time < reportedTime) setTime(reportedTime);
@@ -136,7 +164,7 @@ function SubmitForm({ job }: { job: JobDetail }) {
     }
     setBusy(true);
     try {
-      await api.changeJobStatus(job.id, {
+      const updated = await api.changeJobStatus(job.id, {
         action: "deliver",
         repairedAt,
         details: details.trim(),
@@ -144,11 +172,16 @@ function SubmitForm({ job }: { job: JobDetail }) {
         files: after,
         beforeFiles: before,
       });
+      clearDraft(job.id);
       toast.success("ส่งงานเรียบร้อยแล้ว");
-      router.replace(`/jobs/${job.id}`); // busy ค้างไว้จนเปลี่ยนหน้า กันกดซ้ำ
+      // หัวหน้าคีย์ประกันต่อได้เลย คนอื่นกลับไปหน้าติดตามงาน (busy ค้างไว้จนเปลี่ยนหน้า กันกดซ้ำ)
+      router.replace(updated.canSetWarranty ? `/jobs/${job.id}/warranty` : `/jobs/${job.id}`);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "ส่งงานไม่สำเร็จ");
-      if (e instanceof ApiError && e.status === 409) {
+      const conflict = e instanceof ApiError && e.status === 409;
+      toast.error(e instanceof Error ? e.message : "ส่งงานไม่สำเร็จ", {
+        description: conflict ? undefined : "ข้อความและอะไหล่ที่กรอกยังอยู่ กดส่งอีกครั้งได้",
+      });
+      if (conflict) {
         router.replace(`/jobs/${job.id}`); // สถานะเปลี่ยนไปแล้ว
         return;
       }
@@ -158,6 +191,32 @@ function SubmitForm({ job }: { job: JobDetail }) {
 
   return (
     <div className="space-y-4 p-4">
+      {restored && (
+        <div role="status" className="space-y-1 rounded-2xl bg-warning-soft px-4 py-3 text-sm text-warning">
+          <p className="font-medium">กู้ข้อมูลที่กรอกค้างไว้ให้แล้ว</p>
+          <p className="text-xs">ตรวจดูอีกครั้งก่อนส่ง ส่วนรูปต้องแนบใหม่</p>
+          <Button
+            type="button"
+            variant="outline"
+            className="h-9 rounded-lg text-xs text-foreground"
+            disabled={busy}
+            onClick={() => setConfirmDiscard(true)}
+          >
+            ล้างแล้วกรอกใหม่
+          </Button>
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={confirmDiscard}
+        onOpenChange={setConfirmDiscard}
+        title="ล้างข้อมูลที่กู้คืนมา?"
+        description="ข้อความ รายการอะไหล่ และเวลาซ่อมเสร็จที่กรอกค้างไว้จะถูกล้างทั้งหมด ย้อนกลับไม่ได้"
+        confirmLabel="ล้างข้อมูล"
+        destructive
+        onConfirm={discardDraft}
+      />
+
       <section className="space-y-4 rounded-2xl border bg-card p-4 shadow-sm">
         <div className="rounded-lg border-l-4 border-brand bg-muted/60 px-3 py-2">
           <p className="text-xs text-muted-foreground">
@@ -194,7 +253,10 @@ function SubmitForm({ job }: { job: JobDetail }) {
               id="repaired-time"
               aria-label="เวลาที่ซ่อมเสร็จ"
               value={time}
-              onChange={setTime}
+              onChange={(next) => {
+                setTimePicked(true);
+                setTime(next);
+              }}
               min={date === reportedDate ? reportedTime : undefined}
               max={date === today ? nowTime : undefined}
               disabled={busy}
@@ -238,6 +300,12 @@ function SubmitForm({ job }: { job: JobDetail }) {
       </section>
 
       <PartsEditor jobId={job.id} value={parts} onChange={setParts} disabled={busy} />
+
+      {hasDraft && (
+        <p className="px-2 text-center text-xs text-muted-foreground">
+          บันทึกร่างไว้ในเครื่องนี้อัตโนมัติ เน็ตหลุดก็ไม่หาย (ไม่รวมรูป)
+        </p>
+      )}
 
       {pending.length > 0 && <PendingSubJobsCard jobId={job.id} pending={pending} />}
 

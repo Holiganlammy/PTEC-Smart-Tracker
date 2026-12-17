@@ -51,7 +51,6 @@ interface JobRow extends NotifyJob {
   repairedAtRaw?: Date | null;
   parentVenderCode: string | null;
   assignedTo: string | null;
-  /** นาทีตั้งแต่แจ้งงานถึงตอนนี้ (ใช้กับการ์ดตัวอย่าง) */
   ageMin: number | null;
   now: string;
 }
@@ -61,11 +60,9 @@ interface Recipient {
   lineUserId: string;
 }
 
-/** แผนการส่ง: การ์ดชนิดนี้ ส่งถึงใครบ้าง (เรียงตามความสำคัญ คนเดียวได้การ์ดเดียวต่อเหตุการณ์) */
 interface Plan {
   kind: JobCardKind;
   to: Recipient[];
-  /** ส่งถึงคนที่ทำรายการเองด้วย (ปกติไม่ส่ง) — ใช้กับการ์ดเตือนความจำของคนรับงาน */
   includeActor?: boolean;
 }
 
@@ -104,7 +101,6 @@ const ACTIVE_USER =
  *    คิว + ตำแหน่งบันทึกในทรานแซกชันเดียวกัน (ไม่ส่งซ้ำ ไม่ตกหล่น) — ลงทะเบียนผู้ใช้ใส่คิวตรงจาก UserService
  * 2) ตัวส่ง: หยิบคิวทีละชุด ส่ง push หา 1 คนต่อแถว ล้มเหลวลองใหม่ตาม BACKOFF_SECONDS
  *
- * ต้องรัน docs/sql/16 ก่อน / ตั้ง LINE_CHANNEL_ACCESS_TOKEN แล้วถึงจะส่งจริง (ก่อนนั้นข้อความรอในคิว)
  */
 @Injectable()
 export class LineNotifyService implements OnModuleInit, OnModuleDestroy {
@@ -122,8 +118,6 @@ export class LineNotifyService implements OnModuleInit, OnModuleDestroy {
     private readonly venderService: VenderService,
     private readonly branchService: BranchService,
   ) {}
-
-  // ───────── วงรอบทำงานเบื้องหลัง ─────────
 
   onModuleInit() {
     if (this.config.get<string>('LINE_NOTIFY_WORKER') === 'false') {
@@ -184,15 +178,12 @@ export class LineNotifyService implements OnModuleInit, OnModuleDestroy {
     return `${base || 'https://line.me'}${path}`;
   };
 
-  // ───────── 1) ตัวสร้าง: Jobs_Logs → คิว ─────────
-
   private async scanLogs(): Promise<void> {
     const maxAge = Number(
       this.config.get('LINE_NOTIFY_MAX_AGE_MIN') ?? DEFAULT_MAX_AGE_MIN,
     );
 
     await this.manager.transaction(async (em) => {
-      // ล็อกแถวตำแหน่ง: backend หลายตัวที่ใช้ฐานเดียวกันจะไม่สร้างแจ้งเตือนซ้ำ
       const [state] = await em.query<{ lastId: string }[]>(
         `SELECT last_log_id AS lastId FROM dbo.Line_Notify_State WITH (UPDLOCK, HOLDLOCK)
          WHERE name = 'jobs_logs'`,
@@ -283,7 +274,6 @@ export class LineNotifyService implements OnModuleInit, OnModuleDestroy {
     return rows;
   }
 
-  /** เหตุการณ์ → การ์ดอะไร ส่งถึงใคร */
   private async planForLog(
     em: EntityManager,
     log: LogRow,
@@ -293,7 +283,6 @@ export class LineNotifyService implements OnModuleInit, OnModuleDestroy {
     const from = log.fromStatusId === null ? null : Number(log.fromStatusId);
     const changes = parseChanges(log.changes);
     const members = () => this.companyMembers(em, job.venderCode);
-    // ฝั่งที่ติดตามงาน: งานหลัก = แอดมิน (แทนผู้ว่าจ้างไปก่อน) / งานย่อย = ผู้รับเหมาหลัก
     const ownerSide = () => (sub ? this.parentSide(em, job) : this.admins(em));
 
     switch (log.action as JobLogAction) {
@@ -313,7 +302,6 @@ export class LineNotifyService implements OnModuleInit, OnModuleDestroy {
         const plans: Plan[] = [
           { kind: 'new_job', to: await this.companyMembers(em, newVender) },
         ];
-        // บริษัทเดิมที่ปฏิเสธเองรู้อยู่แล้ว ไม่ต้องแจ้ง
         if (oldVender && from !== Number(JobStatusId.REJECTED)) {
           const old =
             from === Number(JobStatusId.NEW)
@@ -348,8 +336,20 @@ export class LineNotifyService implements OnModuleInit, OnModuleDestroy {
         return [{ kind: 'waiting_parts', to: await ownerSide() }];
       case JobLogAction.RESUMED:
         return [{ kind: 'resumed', to: await ownerSide() }];
-      case JobLogAction.DELIVERED:
-        return [{ kind: 'delivered', to: await ownerSide() }];
+      case JobLogAction.DELIVERED: {
+        const plans: Plan[] = [{ kind: 'delivered', to: await ownerSide() }];
+        // งานหลักยังรอคีย์ประกันถึงจะปิด: เตือนหัวหน้า (รวมคนส่งงานเองถ้าเป็นหัวหน้า)
+        if (!sub && Number(job.statusId) === Number(JobStatusId.DELIVERED)) {
+          plans.push({
+            kind: 'warranty_due',
+            to: await this.heads(em, job.venderCode),
+            includeActor: true,
+          });
+        }
+        return plans;
+      }
+      case JobLogAction.WARRANTY:
+        return sub ? [] : [{ kind: 'warranty', to: await ownerSide() }];
       case JobLogAction.REJECTED:
         return [{ kind: 'rejected', to: await ownerSide() }];
 

@@ -30,9 +30,7 @@ export class UserService {
     private readonly branchService: BranchService,
   ) {}
 
-  /** ลงทะเบียนผู้ใช้ใหม่ (สถานะ "รอ OPS ตรวจสอบ") */
   async addUser(dto: AddUserDto) {
-    // userId มาจาก ID Token ที่ verify แล้วเท่านั้น
     const profile = await this.lineAuth.verifyIdToken(dto.idToken);
 
     const existing = await this.users.findOne({
@@ -84,7 +82,6 @@ export class UserService {
     return { id: user.id, status: user.status };
   }
 
-  /** สาขาต้องมีจริงใน OPS และระบบต้องเปิดสิทธิ์ "สาขา" แล้ว (docs/sql/22) */
   private async assertBranchUsable(branchCode: string): Promise<void> {
     if (!(await this.roles.existsBy({ id: RoleId.BRANCH, active: true }))) {
       throw new BadRequestException('ระบบยังไม่เปิดให้สาขาใช้งาน');

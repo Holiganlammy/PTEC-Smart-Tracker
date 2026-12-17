@@ -19,6 +19,8 @@ import { OPS_CONNECTION } from '../../database/database.module';
 import type { UpdateJobDto } from '../dto/job-review.dto';
 import type { ReassignJobDto } from '../dto/job-reassign.dto';
 import type { ChangeJobStatusDto } from '../dto/job-status.dto';
+import type { RateJobDto } from '../dto/job-rating.dto';
+import type { SaveWarrantyDto } from '../dto/job-warranty.dto';
 import type { ListJobsQuery } from '../dto/job-query.dto';
 import { Job } from '../model/job.model';
 import { JobLog, JobLogAction } from '../model/job-log.model';
@@ -49,6 +51,7 @@ import type {
   SubJobItem,
   SubJobOrigin,
 } from '../type/job.type';
+import type { JobRating } from '../type/job-rating.type';
 import { BranchService } from './branch.service';
 import { DISPATCH_VENDER_CODE } from './dispatch-rules';
 import {
@@ -58,12 +61,16 @@ import {
 } from './job-attatch.service';
 import {
   canAddSubJob,
+  canRateJob,
+  canSetWarranty,
   canChangeStatus,
   isSubJobInspector,
   roleCode,
   SUB_JOB_CANCELLABLE,
   type JobOwnership,
 } from './job-permission';
+import { JobRatingService } from './job-rating.service';
+import { JobWarrantyService } from './job-warranty.service';
 import { VenderService } from './vender.service';
 
 /**
@@ -155,6 +162,12 @@ const LOCAL_TZ_OFFSET = '+07:00';
 /** สถานะระหว่างทำงาน — งานย่อยที่ถูกตีกลับจะอยู่ในสถานะเหล่านี้จนกว่าจะส่งงานใหม่ */
 const IN_WORK: number[] = [JobStatusId.IN_PROGRESS, JobStatusId.WAITING_PARTS];
 
+/** สถานะที่งานมีประกันได้ (ส่งมอบแล้ว / ปิดงานแล้ว) */
+const WARRANTY_STATUSES: number[] = [
+  JobStatusId.DELIVERED,
+  JobStatusId.COMPLETED,
+];
+
 /** งานย่อยที่จบแล้ว (ตรวจรับผ่าน/ยกเลิก) — งานหลักส่งงานได้เมื่องานย่อยทุกรายการอยู่ในสถานะเหล่านี้ */
 const SUB_JOB_DONE: number[] = [
   JobStatusId.COMPLETED,
@@ -182,7 +195,97 @@ export class JobService {
     private readonly venderService: VenderService,
     private readonly attatchService: JobAttatchService,
     private readonly branchService: BranchService,
+    private readonly warrantyService: JobWarrantyService,
+    private readonly ratingService: JobRatingService,
   ) {}
+
+  /** ผลประเมินของงานหลักที่ปิดแล้ว + ส่วนที่ผู้ใช้คนนี้ประเมินได้ (null = ยังไม่ถึงขั้นประเมิน) */
+  private async getRating(
+    user: User,
+    id: string,
+    statusId: number,
+    isSubJob: boolean,
+  ): Promise<JobRating | null> {
+    if (isSubJob || statusId !== Number(JobStatusId.COMPLETED)) return null;
+    const rating = await this.ratingService.get(id);
+    return {
+      ...rating,
+      canRate: canRateJob(
+        user,
+        { statusId, isSubJob },
+        rating.parts.map((p) => p.part),
+      ),
+    };
+  }
+
+  /** แอดมิน (Operation) หรือผู้ใช้สาขา (ผู้จัดการสาขา) ประเมินงานที่ปิดแล้ว ส่วนละครั้ง — คืนรายละเอียดงานล่าสุด */
+  async rateJob(user: User, id: string, dto: RateJobDto): Promise<JobDetail> {
+    await this.findAccessible(user, id); // 404 ถ้าไม่เห็นงานนี้ (สาขาเห็นเฉพาะงานของสาขาตัวเอง)
+    const row = await this.jobs.findOne({
+      where: { id },
+      select: { id: true, statusId: true, parentJobId: true },
+    });
+    if (!row) throw new NotFoundException('ไม่พบงาน');
+    const part = canRateJob(
+      user,
+      { statusId: Number(row.statusId), isSubJob: row.parentJobId != null },
+      (await this.ratingService.get(id)).parts.map((p) => p.part),
+    );
+    if (part === null) {
+      throw new ForbiddenException(
+        'ประเมินไม่ได้: ต้องเป็นงานที่ปิดแล้ว และคุณยังไม่ได้ประเมินส่วนของคุณ',
+      );
+    }
+    if (dto.part !== part) {
+      throw new ForbiddenException('คุณประเมินได้เฉพาะส่วนของคุณเท่านั้น');
+    }
+    await this.ratingService.save(user, id, part, dto);
+    return this.getDetail(user, id);
+  }
+
+  /** ใส่ดาว/สิทธิ์ประเมินให้การ์ดของงานหลักที่ปิดแล้ว (คิวรีเดียวต่อหน้า) */
+  private async addRatingBriefs(user: User, items: JobItem[]): Promise<void> {
+    const closed = items.filter(
+      (i) =>
+        i.parentJobId === null &&
+        Number(i.statusId) === Number(JobStatusId.COMPLETED),
+    );
+    const briefs = await this.ratingService.briefs(closed.map((i) => i.id));
+    for (const item of closed) {
+      const brief = briefs.get(String(item.id));
+      const parts = brief?.parts ?? [];
+      item.ratingBrief = {
+        average: brief?.average ?? null,
+        parts,
+        canRate:
+          canRateJob(
+            user,
+            { statusId: Number(item.statusId), isSubJob: false },
+            parts,
+          ) !== null,
+      };
+    }
+  }
+
+  /** หัวหน้า/แอดมิน กำหนดประกันงานซ่อมของงานที่ส่งมอบแล้ว (ครั้งแรกบันทึกแล้วปิดงาน) */
+  async saveWarranty(
+    user: User,
+    id: string,
+    dto: SaveWarrantyDto,
+  ): Promise<JobDetail> {
+    const job = await this.findAccessible(user, id);
+    const isSubJob = await this.jobs.existsBy({
+      id,
+      parentJobId: Not(IsNull()),
+    });
+    if (!canSetWarranty(user, { ...job, isSubJob })) {
+      throw new ForbiddenException(
+        'กำหนดประกันได้เฉพาะหัวหน้าผู้รับเหมา เมื่องานส่งมอบแล้ว',
+      );
+    }
+    await this.warrantyService.save(user, id, dto);
+    return this.getDetail(user, id);
+  }
 
   /** ประเภทงานของ OPS ที่ยังใช้งาน (ให้แอดมินเลือกตอนแก้ไขงาน) */
   async listJobTypes(): Promise<JobTypeItem[]> {
@@ -527,6 +630,7 @@ export class JobService {
     }
 
     const { items, total } = await this.fetchPage(qb, page, pageSize, 'DESC');
+    await this.addRatingBriefs(user, items);
     if (branchCode !== null) await this.toBranchItems(items);
     return { items, total, page, pageSize, counts };
   }
@@ -631,6 +735,8 @@ export class JobService {
       rework,
       parts,
       venderNames,
+      warranty,
+      rating,
     ] = await Promise.all([
       this.getTimeline(id, this.timelineViewer(user)),
       this.getHistory(
@@ -663,6 +769,12 @@ export class JobService {
         : Promise.resolve(null),
       forBranch ? Promise.resolve([]) : this.getParts(id),
       this.venderService.getNames([venderCode]),
+      // ประกันมีได้หลังส่งมอบเท่านั้น (สาขาเห็นด้วย เพราะเป็นผู้ว่าจ้าง)
+      !isSubJob && WARRANTY_STATUSES.includes(Number(row.statusId))
+        ? this.warrantyService.get(id)
+        : Promise.resolve(null),
+      // ผลประเมินมีได้หลังปิดงานเท่านั้น
+      this.getRating(user, id, Number(row.statusId), isSubJob),
     ]);
 
     const item = this.toItem(row);
@@ -704,6 +816,13 @@ export class JobService {
       canAddSubJob: canAdd,
       subJobOrigin,
       rework,
+      warranty,
+      rating,
+      canSetWarranty: canSetWarranty(user, {
+        statusId: Number(row.statusId),
+        venderCode,
+        isSubJob,
+      }),
     };
   }
 
